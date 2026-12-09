@@ -35,6 +35,7 @@ For UI hot reload run `npx wrangler pages dev dist --port 8788` in one terminal 
 - Admins manage the user list in Admin settings. Removing a user unassigns their tasks; their comments and audit history stay.
 - Only admins can delete boards. All changes are written to `audit_log`.
 - `DEV_USER_EMAIL` is for local development only. It must never be set in production.
+- **Claude connector (`/mcp`):** a Model Context Protocol endpoint (`server/mcp.ts`, no extra dependencies). Every tool calls the same `/api` routes in-process with the caller's Access credentials, so JWT checks, the user list, validation, admin-only actions and `audit_log` all apply unchanged. Sign-in for Claude uses Cloudflare Access Managed OAuth (see `deploy/DEPLOY.md` step 8). Delete tools are flagged destructive so Claude asks before using them. No task data is stored by the connector.
 
 ## Deploying
 - **Dashboard (no CLI):** run `npm run package`, then follow `DEPLOY.md` inside `release/tuesday-projects-deploy.zip` (source: `deploy/DEPLOY.md`). The Pages upload uses `deploy/pages-worker.ts` bundled as `_worker.js`.
