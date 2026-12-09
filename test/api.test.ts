@@ -1,0 +1,104 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { handleApi, type Env } from '../server/api';
+import { makeDb } from './d1';
+
+const ADMIN = 'demo.admin@example.com';
+const MEMBER = 'alex.manager@example.com';
+let env: Env;
+
+async function call(method: string, path: string, body?: unknown, email: string | null = ADMIN) {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (email) headers['cf-access-authenticated-user-email'] = email;
+  const res = await handleApi(new Request('http://x' + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }), env);
+  return { status: res.status, data: await res.json() as any };
+}
+
+beforeEach(() => { env = { DB: makeDb() }; });
+
+describe('auth', () => {
+  it('rejects missing identity', async () => expect((await call('GET', '/api/me', undefined, null)).status).toBe(401));
+  it('rejects unlisted email', async () => expect((await call('GET', '/api/me', undefined, 'x@evil.com')).status).toBe(403));
+  it('accepts a listed user (case-insensitive)', async () => {
+    const r = await call('GET', '/api/me', undefined, 'Demo.Admin@Example.com');
+    expect(r.status).toBe(200); expect(r.data.role).toBe('admin');
+  });
+  it('uses DEV_USER_EMAIL when no header', async () => {
+    env.DEV_USER_EMAIL = MEMBER;
+    expect((await call('GET', '/api/me', undefined, null)).data.email).toBe(MEMBER);
+  });
+});
+
+describe('boards', () => {
+  it('creates a board with default statuses and a group', async () => {
+    const r = await call('POST', '/api/boards', { name: 'New' });
+    expect(r.status).toBe(201);
+    const d = (await call('GET', `/api/boards/${r.data.id}`)).data;
+    expect(d.statuses.map((s: any) => s.label)).toEqual(['Not started', 'Working on it', 'Stuck', 'Done']);
+    expect(d.groups).toHaveLength(1);
+  });
+  it('enforces name limit', async () => expect((await call('POST', '/api/boards', { name: 'a'.repeat(201) })).status).toBe(400));
+  it('only admins delete boards', async () => {
+    expect((await call('DELETE', '/api/boards/1', undefined, MEMBER)).status).toBe(403);
+    expect((await call('DELETE', '/api/boards/1')).status).toBe(200);
+    expect((await call('GET', '/api/boards/1')).status).toBe(404);
+  });
+  it('404s unknown routes and 405s wrong methods', async () => {
+    expect((await call('GET', '/api/nope')).status).toBe(404);
+    expect((await call('PUT', '/api/boards/1')).status).toBe(405);
+  });
+});
+
+describe('tasks', () => {
+  it('creates a task at end of group with first status', async () => {
+    const r = await call('POST', '/api/groups/1/tasks', { name: 'T' });
+    expect(r.status).toBe(201); expect(r.data.sort_order).toBe(3); expect(r.data.status_id).toBe(1);
+  });
+  it('updates fields and validates', async () => {
+    const ok = await call('PATCH', '/api/tasks/1', { priority: 'Low', owner_email: MEMBER, due_date: '2026-12-31', notes: 'n' });
+    expect(ok.status).toBe(200); expect(ok.data.priority).toBe('Low'); expect(ok.data.updated_by).toBe(ADMIN);
+    expect((await call('PATCH', '/api/tasks/1', { priority: 'Urgent' })).status).toBe(400);
+    expect((await call('PATCH', '/api/tasks/1', { owner_email: 'nobody@example.com' })).status).toBe(400);
+    expect((await call('PATCH', '/api/tasks/1', { notes: 'x'.repeat(1001) })).status).toBe(400);
+    expect((await call('PATCH', '/api/tasks/1', { due_date: '31/12/2026' })).status).toBe(400);
+    expect((await call('PATCH', '/api/tasks/1', { start_date: '2027-01-05', due_date: '2027-01-01' })).status).toBe(400);
+  });
+  it('rejects a status from another board', async () => {
+    const b = (await call('POST', '/api/boards', { name: 'Other' })).data;
+    const other = (await call('GET', `/api/boards/${b.id}`)).data.statuses[0].id;
+    expect((await call('PATCH', '/api/tasks/1', { status_id: other })).status).toBe(400);
+  });
+  it('reorders and moves tasks between groups', async () => {
+    expect((await call('POST', '/api/groups/2/tasks/reorder', { ids: [2, 4, 5] })).status).toBe(200);
+    const tasks = (await call('GET', '/api/boards/1')).data.tasks;
+    const t2 = tasks.find((t: any) => t.id === 2);
+    expect(t2.group_id).toBe(2); expect(t2.sort_order).toBe(0);
+  });
+  it('deletes tasks with their updates', async () => {
+    await call('POST', '/api/tasks/1/updates', { text: 'hi' });
+    expect((await call('DELETE', '/api/tasks/1')).status).toBe(200);
+    expect((await call('GET', '/api/tasks/1/updates')).data).toEqual([]);
+  });
+});
+
+describe('groups and updates', () => {
+  it('adds a group at the top and reorders', async () => {
+    const g = (await call('POST', '/api/boards/1/groups', { name: 'Urgent' })).data;
+    let groups = (await call('GET', '/api/boards/1')).data.groups;
+    expect(groups[0].id).toBe(g.id);
+    await call('POST', '/api/boards/1/groups/reorder', { ids: [3, 2, 1, g.id] });
+    groups = (await call('GET', '/api/boards/1')).data.groups;
+    expect(groups.map((x: any) => x.id)).toEqual([3, 2, 1, g.id]);
+  });
+  it('posts and lists updates newest first', async () => {
+    await call('POST', '/api/tasks/1/updates', { text: 'first' });
+    await call('POST', '/api/tasks/1/updates', { text: 'second' }, MEMBER);
+    const u = (await call('GET', '/api/tasks/1/updates')).data;
+    expect(u.map((x: any) => x.text)).toEqual(['second', 'first']);
+    expect((await call('POST', '/api/tasks/1/updates', { text: '  ' })).status).toBe(400);
+  });
+  it('writes an audit log row for each change', async () => {
+    await call('PATCH', '/api/tasks/1', { name: 'Renamed' });
+    const row = await env.DB.prepare("SELECT * FROM audit_log WHERE entity = 'task' AND entity_id = 1").first<any>();
+    expect(row.actor_email).toBe(ADMIN); expect(row.action).toBe('update');
+  });
+});

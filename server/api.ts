@@ -1,0 +1,281 @@
+import { LIMITS, type Board, type Group, type Status, type Task, type Update, type User } from '../shared/types';
+
+export interface Env { DB: D1Database; DEV_USER_EMAIL?: string }
+
+class HttpError extends Error { constructor(public status: number, msg: string) { super(msg); } }
+
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
+
+const DEFAULT_STATUSES: [string, string, number][] = [
+  ['Not started', '#c4c4c4', 0], ['Working on it', '#fdab3d', 0], ['Stuck', '#e2445c', 0], ['Done', '#00c875', 1],
+];
+const GROUP_COLOURS = ['#4f7cff', '#a25ddc', '#00a9a5', '#ff7a45', '#7e8a97', '#e2445c'];
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+// ---- validation helpers ----
+function str(v: unknown, field: string, max: number, required = true): string {
+  if (typeof v !== 'string') throw new HttpError(400, `${field} must be text`);
+  const s = v.trim();
+  if (required && !s) throw new HttpError(400, `${field} is required`);
+  if (s.length > max) throw new HttpError(400, `${field} must be ${max} characters or fewer`);
+  return s;
+}
+function date(v: unknown, field: string): string | null {
+  if (v === null || v === '') return null;
+  if (typeof v !== 'string' || !DATE_RE.test(v) || isNaN(Date.parse(v))) throw new HttpError(400, `${field} must be a date`);
+  return v;
+}
+function ids(v: unknown): number[] {
+  if (!Array.isArray(v) || !v.every((n) => Number.isInteger(n))) throw new HttpError(400, 'ids must be a list of numbers');
+  return v as number[];
+}
+async function body(req: Request): Promise<Record<string, unknown>> {
+  try { const b = await req.json(); if (b && typeof b === 'object') return b as Record<string, unknown>; } catch { /* fallthrough */ }
+  throw new HttpError(400, 'Invalid JSON body');
+}
+
+// ---- auth: Cloudflare Access verified email, or DEV_USER_EMAIL in local dev ----
+async function currentUser(req: Request, env: Env): Promise<User> {
+  const email = req.headers.get('cf-access-authenticated-user-email') ?? env.DEV_USER_EMAIL;
+  if (!email) throw new HttpError(401, 'Not signed in');
+  const user = await env.DB.prepare('SELECT email, name, role FROM users WHERE email = ?').bind(email).first<User>();
+  if (!user) throw new HttpError(403, 'Your email is not on the user list');
+  return user;
+}
+
+const audit = (env: Env, actor: string, action: string, entity: string, id: number | null, detail?: unknown) =>
+  env.DB.prepare('INSERT INTO audit_log (actor_email, action, entity, entity_id, detail) VALUES (?,?,?,?,?)')
+    .bind(actor, action, entity, id, detail === undefined ? null : JSON.stringify(detail));
+
+async function must<T>(p: Promise<T | null>, what: string): Promise<T> {
+  const r = await p; if (!r) throw new HttpError(404, `${what} not found`); return r;
+}
+
+// ---- routes ----
+type Handler = (ctx: { req: Request; env: Env; user: User; p: string[] }) => Promise<Response>;
+const routes: [string, RegExp, Handler][] = [];
+const route = (method: string, path: string, h: Handler) =>
+  routes.push([method, new RegExp('^' + path.replace(/:\w+/g, '(\\d+)') + '$'), h]);
+
+route('GET', '/api/me', async ({ user }) => json(user));
+route('GET', '/api/users', async ({ env }) =>
+  json((await env.DB.prepare('SELECT email, name, role FROM users ORDER BY name').all<User>()).results));
+
+route('GET', '/api/boards', async ({ env }) =>
+  json((await env.DB.prepare('SELECT * FROM boards ORDER BY name').all<Board>()).results));
+
+route('POST', '/api/boards', async ({ req, env, user }) => {
+  const b = await body(req);
+  const name = str(b.name, 'Board name', LIMITS.name);
+  const description = b.description === undefined ? '' : str(b.description, 'Description', LIMITS.description, false);
+  const r = await env.DB.prepare('INSERT INTO boards (name, description, owner_email) VALUES (?,?,?)').bind(name, description, user.email).run();
+  const id = Number(r.meta.last_row_id);
+  await env.DB.batch([
+    ...DEFAULT_STATUSES.map(([label, colour, done], i) =>
+      env.DB.prepare('INSERT INTO statuses (board_id, label, colour, sort_order, is_done) VALUES (?,?,?,?,?)').bind(id, label, colour, i, done)),
+    env.DB.prepare('INSERT INTO groups (board_id, name, colour, sort_order) VALUES (?,?,?,0)').bind(id, 'New group', GROUP_COLOURS[0]),
+    audit(env, user.email, 'create', 'board', id, { name }),
+  ]);
+  return json(await env.DB.prepare('SELECT * FROM boards WHERE id = ?').bind(id).first<Board>(), 201);
+});
+
+route('GET', '/api/boards/:id', async ({ env, p }) => {
+  const id = Number(p[0]);
+  const board = await must(env.DB.prepare('SELECT * FROM boards WHERE id = ?').bind(id).first<Board>(), 'Board');
+  const [groups, statuses, tasks] = await env.DB.batch([
+    env.DB.prepare('SELECT * FROM groups WHERE board_id = ? ORDER BY sort_order, id').bind(id),
+    env.DB.prepare('SELECT * FROM statuses WHERE board_id = ? ORDER BY sort_order, id').bind(id),
+    env.DB.prepare('SELECT * FROM tasks WHERE board_id = ? ORDER BY sort_order, id').bind(id),
+  ]);
+  return json({ board, groups: groups.results as unknown as Group[], statuses: statuses.results as unknown as Status[], tasks: tasks.results as unknown as Task[] });
+});
+
+route('PATCH', '/api/boards/:id', async ({ req, env, user, p }) => {
+  const id = Number(p[0]); const b = await body(req);
+  await must(env.DB.prepare('SELECT id FROM boards WHERE id = ?').bind(id).first(), 'Board');
+  const sets: string[] = []; const vals: unknown[] = [];
+  if (b.name !== undefined) { sets.push('name = ?'); vals.push(str(b.name, 'Board name', LIMITS.name)); }
+  if (b.description !== undefined) { sets.push('description = ?'); vals.push(str(b.description, 'Description', LIMITS.description, false)); }
+  if (!sets.length) throw new HttpError(400, 'Nothing to update');
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE boards SET ${sets.join(', ')}, updated_at = datetime('now') WHERE id = ?`).bind(...vals, id),
+    audit(env, user.email, 'update', 'board', id, b),
+  ]);
+  return json(await env.DB.prepare('SELECT * FROM boards WHERE id = ?').bind(id).first<Board>());
+});
+
+route('DELETE', '/api/boards/:id', async ({ env, user, p }) => {
+  const id = Number(p[0]);
+  if (user.role !== 'admin') throw new HttpError(403, 'Only admins can delete boards');
+  await must(env.DB.prepare('SELECT id FROM boards WHERE id = ?').bind(id).first(), 'Board');
+  // Explicit child deletes so we don't depend on PRAGMA foreign_keys.
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM updates WHERE task_id IN (SELECT id FROM tasks WHERE board_id = ?)').bind(id),
+    env.DB.prepare('DELETE FROM tasks WHERE board_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM groups WHERE board_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM statuses WHERE board_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM boards WHERE id = ?').bind(id),
+    audit(env, user.email, 'delete', 'board', id),
+  ]);
+  return json({ ok: true });
+});
+
+route('POST', '/api/boards/:id/groups', async ({ req, env, user, p }) => {
+  const boardId = Number(p[0]); const b = await body(req);
+  await must(env.DB.prepare('SELECT id FROM boards WHERE id = ?').bind(boardId).first(), 'Board');
+  const name = str(b.name, 'Group name', LIMITS.name);
+  const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM groups WHERE board_id = ?').bind(boardId).first<{ n: number }>())!.n;
+  const colour = typeof b.colour === 'string' && /^#[0-9a-f]{6}$/i.test(b.colour) ? b.colour : GROUP_COLOURS[n % GROUP_COLOURS.length];
+  // New groups go to the top, as users expect.
+  await env.DB.prepare('UPDATE groups SET sort_order = sort_order + 1 WHERE board_id = ?').bind(boardId).run();
+  const r = await env.DB.prepare('INSERT INTO groups (board_id, name, colour, sort_order) VALUES (?,?,?,0)').bind(boardId, name, colour).run();
+  const id = Number(r.meta.last_row_id);
+  await audit(env, user.email, 'create', 'group', id, { name }).run();
+  return json(await env.DB.prepare('SELECT * FROM groups WHERE id = ?').bind(id).first<Group>(), 201);
+});
+
+route('POST', '/api/boards/:id/groups/reorder', async ({ req, env, user, p }) => {
+  const boardId = Number(p[0]); const list = ids((await body(req)).ids);
+  await env.DB.batch([
+    ...list.map((gid, i) => env.DB.prepare('UPDATE groups SET sort_order = ? WHERE id = ? AND board_id = ?').bind(i, gid, boardId)),
+    audit(env, user.email, 'reorder', 'groups', boardId, list),
+  ]);
+  return json({ ok: true });
+});
+
+route('PATCH', '/api/groups/:id', async ({ req, env, user, p }) => {
+  const id = Number(p[0]); const b = await body(req);
+  await must(env.DB.prepare('SELECT id FROM groups WHERE id = ?').bind(id).first(), 'Group');
+  const sets: string[] = []; const vals: unknown[] = [];
+  if (b.name !== undefined) { sets.push('name = ?'); vals.push(str(b.name, 'Group name', LIMITS.name)); }
+  if (b.colour !== undefined) {
+    if (typeof b.colour !== 'string' || !/^#[0-9a-f]{6}$/i.test(b.colour)) throw new HttpError(400, 'colour must be #rrggbb');
+    sets.push('colour = ?'); vals.push(b.colour);
+  }
+  if (!sets.length) throw new HttpError(400, 'Nothing to update');
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE groups SET ${sets.join(', ')} WHERE id = ?`).bind(...vals, id),
+    audit(env, user.email, 'update', 'group', id, b),
+  ]);
+  return json(await env.DB.prepare('SELECT * FROM groups WHERE id = ?').bind(id).first<Group>());
+});
+
+route('DELETE', '/api/groups/:id', async ({ env, user, p }) => {
+  const id = Number(p[0]);
+  await must(env.DB.prepare('SELECT id FROM groups WHERE id = ?').bind(id).first(), 'Group');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM updates WHERE task_id IN (SELECT id FROM tasks WHERE group_id = ?)').bind(id),
+    env.DB.prepare('DELETE FROM tasks WHERE group_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM groups WHERE id = ?').bind(id),
+    audit(env, user.email, 'delete', 'group', id),
+  ]);
+  return json({ ok: true });
+});
+
+route('POST', '/api/groups/:id/tasks', async ({ req, env, user, p }) => {
+  const groupId = Number(p[0]); const b = await body(req);
+  const group = await must(env.DB.prepare('SELECT * FROM groups WHERE id = ?').bind(groupId).first<Group>(), 'Group');
+  const name = str(b.name, 'Task name', LIMITS.name);
+  const next = (await env.DB.prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM tasks WHERE group_id = ?').bind(groupId).first<{ n: number }>())!.n;
+  const status = await env.DB.prepare('SELECT id FROM statuses WHERE board_id = ? ORDER BY sort_order LIMIT 1').bind(group.board_id).first<{ id: number }>();
+  const r = await env.DB.prepare(
+    'INSERT INTO tasks (board_id, group_id, name, status_id, sort_order, created_by, updated_by) VALUES (?,?,?,?,?,?,?)',
+  ).bind(group.board_id, groupId, name, status?.id ?? null, next, user.email, user.email).run();
+  const id = Number(r.meta.last_row_id);
+  await audit(env, user.email, 'create', 'task', id, { name }).run();
+  return json(await env.DB.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first<Task>(), 201);
+});
+
+route('PATCH', '/api/tasks/:id', async ({ req, env, user, p }) => {
+  const id = Number(p[0]); const b = await body(req);
+  const task = await must(env.DB.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first<Task>(), 'Task');
+  const sets: string[] = []; const vals: unknown[] = [];
+  const set = (col: string, v: unknown) => { sets.push(`${col} = ?`); vals.push(v); };
+  if (b.name !== undefined) set('name', str(b.name, 'Task name', LIMITS.name));
+  if (b.notes !== undefined) set('notes', str(b.notes, 'Notes', LIMITS.notes, false));
+  if (b.priority !== undefined) {
+    if (b.priority !== null && !['High', 'Medium', 'Low'].includes(b.priority as string)) throw new HttpError(400, 'Invalid priority');
+    set('priority', b.priority);
+  }
+  if (b.start_date !== undefined) set('start_date', date(b.start_date, 'Start date'));
+  if (b.due_date !== undefined) set('due_date', date(b.due_date, 'Due date'));
+  if (b.owner_email !== undefined) {
+    if (b.owner_email !== null && !(await env.DB.prepare('SELECT 1 FROM users WHERE email = ?').bind(b.owner_email).first()))
+      throw new HttpError(400, 'Owner must be a listed user');
+    set('owner_email', b.owner_email);
+  }
+  if (b.status_id !== undefined) {
+    if (b.status_id !== null && !(await env.DB.prepare('SELECT 1 FROM statuses WHERE id = ? AND board_id = ?').bind(b.status_id, task.board_id).first()))
+      throw new HttpError(400, 'Invalid status');
+    set('status_id', b.status_id);
+  }
+  if (b.group_id !== undefined) {
+    if (!(await env.DB.prepare('SELECT 1 FROM groups WHERE id = ? AND board_id = ?').bind(b.group_id, task.board_id).first()))
+      throw new HttpError(400, 'Invalid group');
+    set('group_id', b.group_id);
+  }
+  if (!sets.length) throw new HttpError(400, 'Nothing to update');
+  const start = b.start_date !== undefined ? (b.start_date || null) : task.start_date;
+  const due = b.due_date !== undefined ? (b.due_date || null) : task.due_date;
+  if (start && due && start > due) throw new HttpError(400, 'Start date must be on or before due date');
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE tasks SET ${sets.join(', ')}, updated_by = ?, updated_at = datetime('now') WHERE id = ?`).bind(...vals, user.email, id),
+    audit(env, user.email, 'update', 'task', id, b),
+  ]);
+  return json(await env.DB.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first<Task>());
+});
+
+route('DELETE', '/api/tasks/:id', async ({ env, user, p }) => {
+  const id = Number(p[0]);
+  const task = await must(env.DB.prepare('SELECT name FROM tasks WHERE id = ?').bind(id).first<{ name: string }>(), 'Task');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM updates WHERE task_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM tasks WHERE id = ?').bind(id),
+    audit(env, user.email, 'delete', 'task', id, { name: task.name }),
+  ]);
+  return json({ ok: true });
+});
+
+// Move/reorder: sets the full order of one group (task may come from another group on the same board).
+route('POST', '/api/groups/:id/tasks/reorder', async ({ req, env, user, p }) => {
+  const groupId = Number(p[0]); const list = ids((await body(req)).ids);
+  const group = await must(env.DB.prepare('SELECT * FROM groups WHERE id = ?').bind(groupId).first<Group>(), 'Group');
+  await env.DB.batch([
+    ...list.map((tid, i) => env.DB.prepare(
+      "UPDATE tasks SET group_id = ?, sort_order = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ? AND board_id = ?",
+    ).bind(groupId, i, user.email, tid, group.board_id)),
+    audit(env, user.email, 'reorder', 'tasks', groupId, list),
+  ]);
+  return json({ ok: true });
+});
+
+route('GET', '/api/tasks/:id/updates', async ({ env, p }) =>
+  json((await env.DB.prepare('SELECT * FROM updates WHERE task_id = ? ORDER BY created_at DESC, id DESC').bind(Number(p[0])).all<Update>()).results));
+
+route('POST', '/api/tasks/:id/updates', async ({ req, env, user, p }) => {
+  const taskId = Number(p[0]);
+  await must(env.DB.prepare('SELECT id FROM tasks WHERE id = ?').bind(taskId).first(), 'Task');
+  const text = str((await body(req)).text, 'Update', LIMITS.update);
+  const r = await env.DB.prepare('INSERT INTO updates (task_id, author_email, text) VALUES (?,?,?)').bind(taskId, user.email, text).run();
+  const id = Number(r.meta.last_row_id);
+  await audit(env, user.email, 'create', 'update', id, { task_id: taskId }).run();
+  return json(await env.DB.prepare('SELECT * FROM updates WHERE id = ?').bind(id).first<Update>(), 201);
+});
+
+export async function handleApi(req: Request, env: Env): Promise<Response> {
+  try {
+    const path = new URL(req.url).pathname.replace(/\/$/, '');
+    const match = routes.find(([m, re]) => m === req.method && re.test(path));
+    if (!match) {
+      if (routes.some(([, re]) => re.test(path))) throw new HttpError(405, 'Method not allowed');
+      throw new HttpError(404, 'Not found');
+    }
+    const user = await currentUser(req, env);
+    return await match[2]({ req, env, user, p: path.match(match[1])!.slice(1) });
+  } catch (e) {
+    if (e instanceof HttpError) return json({ error: e.message }, e.status);
+    console.error(e);
+    return json({ error: 'Server error' }, 500);
+  }
+}
