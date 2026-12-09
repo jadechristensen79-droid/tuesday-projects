@@ -14,3 +14,4 @@ export interface Update { id: number; task_id: number; author_email: string; tex
 export interface BoardDetail { board: Board; groups: Group[]; statuses: Status[]; tasks: Task[] }
 
 export const LIMITS = { name: 200, notes: 1000, description: 1000, update: 1000 } as const;
+export interface MyWork { tasks: Task[]; statuses: Status[]; boards: Pick<Board, 'id' | 'name'>[] }

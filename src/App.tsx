@@ -1,42 +1,61 @@
 import { useEffect, useState } from 'react';
 import type { Board, User } from '../shared/types';
 import { api } from './api';
+import AdminSettings from './components/AdminSettings';
 import BoardView from './components/BoardView';
+import MyWork from './components/MyWork';
+
+/** Routes live in the URL hash: #my-work, #admin, #board/3, #board/3/task/12 */
+type Route = { kind: 'board'; id: number; task: number | null } | { kind: 'my-work' } | { kind: 'admin' } | { kind: 'none' };
+
+function parse(hash: string): Route {
+  const h = hash.replace(/^#\/?/, '');
+  if (h === 'my-work') return { kind: 'my-work' };
+  if (h === 'admin') return { kind: 'admin' };
+  const m = h.match(/^board\/(\d+)(?:\/task\/(\d+))?$/);
+  return m ? { kind: 'board', id: Number(m[1]), task: m[2] ? Number(m[2]) : null } : { kind: 'none' };
+}
+const go = (h: string) => { location.hash = h; };
 
 export default function App() {
   const [me, setMe] = useState<User | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [boards, setBoards] = useState<Board[]>([]);
-  const [boardId, setBoardId] = useState<number | null>(() => Number(location.hash.slice(1)) || null);
+  const [route, setRoute] = useState<Route>(() => parse(location.hash));
   const [newName, setNewName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const on = () => setRoute(parse(location.hash));
+    window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on);
+  }, []);
+  useEffect(() => {
     Promise.all([api.me(), api.users(), api.boards()])
-      .then(([m, u, b]) => { setMe(m); setUsers(u); setBoards(b); if (!boardId && b[0]) setBoardId(b[0].id); })
+      .then(([m, u, b]) => { setMe(m); setUsers(u); setBoards(b); if (parse(location.hash).kind === 'none') go(b[0] ? `board/${b[0].id}` : 'my-work'); })
       .catch((e) => setError(e.message));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => { if (boardId) location.hash = String(boardId); }, [boardId]);
+  }, []);
   useEffect(() => { if (!error) return; const t = setTimeout(() => setError(null), 5000); return () => clearTimeout(t); }, [error]);
 
   async function createBoard() {
     const name = newName?.trim(); setNewName(null);
     if (!name) return;
-    try { const b = await api.createBoard(name); setBoards((bs) => [...bs, b].sort((a, c) => a.name.localeCompare(c.name))); setBoardId(b.id); }
+    try { const b = await api.createBoard(name); setBoards((bs) => [...bs, b].sort((a, c) => a.name.localeCompare(c.name))); go(`board/${b.id}`); }
     catch (e) { setError((e as Error).message); }
   }
 
   if (!me) return <div className="splash">{error ?? 'Loading…'}</div>;
+  const active = (k: string) => 'side-item' + (k ? ' active' : '');
 
   return (
     <div className="app">
       <aside className="sidebar">
         <div className="brand">Tuesday Projects</div>
+        <button className={active(route.kind === 'my-work' ? 'y' : '')} onClick={() => go('my-work')}>My Work</button>
+        <div className="side-sep" />
         <div className="side-label">Boards</div>
         <nav>
           {boards.map((b) => (
-            <button key={b.id} className={'side-item' + (b.id === boardId ? ' active' : '')} onClick={() => setBoardId(b.id)}>{b.name}</button>
+            <button key={b.id} className={active(route.kind === 'board' && route.id === b.id ? 'y' : '')} onClick={() => go(`board/${b.id}`)}>{b.name}</button>
           ))}
         </nav>
         {newName === null
@@ -44,14 +63,22 @@ export default function App() {
           : <input autoFocus className="side-input" placeholder="Board name" maxLength={200} value={newName}
               onChange={(e) => setNewName(e.target.value)} onBlur={createBoard}
               onKeyDown={(e) => { if (e.key === 'Enter') createBoard(); if (e.key === 'Escape') setNewName(null); }} />}
-        <div className="side-user" title={me.email}>{me.name}{me.role === 'admin' && <span className="badge">admin</span>}</div>
+        <div className="side-foot">
+          {me.role === 'admin' && <button className={active(route.kind === 'admin' ? 'y' : '')} onClick={() => go('admin')}>Admin settings</button>}
+          <div className="side-user" title={me.email}>{me.name}{me.role === 'admin' && <span className="badge">admin</span>}</div>
+        </div>
       </aside>
       <main className="main">
-        {boardId
-          ? <BoardView key={boardId} boardId={boardId} me={me} users={users} onError={setError}
-              onBoardChanged={(b) => setBoards((bs) => bs.map((x) => (x.id === b.id ? b : x)))}
-              onBoardDeleted={(id) => { const rest = boards.filter((x) => x.id !== id); setBoards(rest); setBoardId(rest[0]?.id ?? null); }} />
-          : <div className="empty">Create a board to get started.</div>}
+        {route.kind === 'board' && (
+          <BoardView key={`${route.id}/${route.task}`} boardId={route.id} initialTask={route.task} me={me} users={users} onError={setError}
+            onBoardChanged={(b) => setBoards((bs) => bs.map((x) => (x.id === b.id ? b : x)))}
+            onBoardDeleted={(id) => { const rest = boards.filter((x) => x.id !== id); setBoards(rest); go(rest[0] ? `board/${rest[0].id}` : 'my-work'); }} />
+        )}
+        {route.kind === 'my-work' && <MyWork me={me} onError={setError} onOpenTask={(b, t) => go(`board/${b}/task/${t}`)} />}
+        {route.kind === 'admin' && (me.role === 'admin'
+          ? <AdminSettings me={me} users={users} setUsers={setUsers} onError={setError} />
+          : <div className="empty">Admins only.</div>)}
+        {route.kind === 'none' && <div className="empty">Create a board to get started.</div>}
       </main>
       {error && <div className="toast" role="alert" onClick={() => setError(null)}>{error}</div>}
     </div>

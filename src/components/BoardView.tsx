@@ -4,17 +4,20 @@ import { api } from '../api';
 import { todayBrisbane } from '../dates';
 import { DateCell, EditableText, OwnerCell, PriorityCell, StatusCell } from './cells';
 import TaskPanel from './TaskPanel';
+import Kanban from './Kanban';
+import Timeline from './Timeline';
 
 interface Props {
-  boardId: number; me: User; users: User[];
+  boardId: number; me: User; users: User[]; initialTask?: number | null;
   onError: (m: string) => void; onBoardChanged: (b: Board) => void; onBoardDeleted: (id: number) => void;
 }
 
 type SortKey = '' | 'name' | 'owner' | 'status' | 'priority' | 'start_date' | 'due_date';
 const PRIORITY_RANK: Record<Priority, number> = { High: 0, Medium: 1, Low: 2 };
+type View = 'table' | 'kanban' | 'timeline';
 type Drag = { kind: 'task'; id: number } | { kind: 'group'; id: number } | null;
 
-export default function BoardView({ boardId, me, users, onError, onBoardChanged, onBoardDeleted }: Props) {
+export default function BoardView({ boardId, me, users, initialTask = null, onError, onBoardChanged, onBoardDeleted }: Props) {
   const [d, setD] = useState<BoardDetail | null>(null);
   const [search, setSearch] = useState('');
   const [owner, setOwner] = useState('');
@@ -23,7 +26,9 @@ export default function BoardView({ boardId, me, users, onError, onBoardChanged,
   const [sort, setSort] = useState<SortKey>('');
   const [desc, setDesc] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
-  const [openTask, setOpenTask] = useState<number | null>(null);
+  const [openTask, setOpenTask] = useState<number | null>(initialTask);
+  const [view, setViewState] = useState<View>(() => (localStorage.getItem('tp.view') as View) || 'table');
+  const setView = (v: View) => { localStorage.setItem('tp.view', v); setViewState(v); };
   const [newTask, setNewTask] = useState<Record<number, string>>({});
   const drag = useRef<Drag>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
@@ -75,6 +80,7 @@ export default function BoardView({ boardId, me, users, onError, onBoardChanged,
   }, [d, search, owner, status, priority, sort, desc, statusById]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!d) return <div className="empty">Loading…</div>;
+  const flat = [...visible.values()].flat();
   const board = d.board;
 
   // ---- drag and drop (HTML5, no library) ----
@@ -116,9 +122,16 @@ export default function BoardView({ boardId, me, users, onError, onBoardChanged,
           onSave={(description) => act(async () => onBoardChanged(await api.updateBoard(boardId, { description })))} />
         {me.role === 'admin' && <button className="link danger" onClick={() => confirm(`Delete board "${board.name}" and all its tasks?`) && act(async () => { await api.deleteBoard(boardId); onBoardDeleted(boardId); })}>Delete board</button>}
       </header>
+      <div className="tabs" role="tablist">
+        {(['table', 'kanban', 'timeline'] as View[]).map((v) => (
+          <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>
+            {{ table: 'Table', kanban: 'Kanban', timeline: 'Timeline' }[v]}
+          </button>
+        ))}
+      </div>
 
       <div className="toolbar">
-        <button className="btn" onClick={() => act(async () => { const g = await api.createGroup(boardId, 'New group'); setGroups((gs) => [g, ...gs.map((x) => ({ ...x, sort_order: x.sort_order + 1 }))]); })}>+ New group</button>
+        {view === 'table' && <button className="btn" onClick={() => act(async () => { const g = await api.createGroup(boardId, 'New group'); setGroups((gs) => [g, ...gs.map((x) => ({ ...x, sort_order: x.sort_order + 1 }))]); })}>+ New group</button>}
         <input className="search" type="search" placeholder="Search tasks" value={search} onChange={(e) => setSearch(e.target.value)} />
         <select value={owner} onChange={(e) => setOwner(e.target.value)} aria-label="Filter by owner">
           <option value="">All owners</option><option value="-">Unassigned</option>
@@ -132,10 +145,15 @@ export default function BoardView({ boardId, me, users, onError, onBoardChanged,
           <option value="">All priorities</option><option>High</option><option>Medium</option><option>Low</option><option value="-">No priority</option>
         </select>
         {(filtering || sort) && <button className="link" onClick={() => { setSearch(''); setOwner(''); setStatus(''); setPriority(''); setSort(''); setDesc(false); }}>Clear</button>}
-        {!canDrag && <span className="muted small">Clear sort and filters to drag rows</span>}
+        {view === 'table' && !canDrag && <span className="muted small">Clear sort and filters to drag rows</span>}
       </div>
 
-      {d.groups.map((g) => {
+      {view === 'kanban' && <Kanban tasks={flat} groups={d.groups} statuses={d.statuses} users={users} selected={openTask}
+        onOpen={setOpenTask} onMove={(id, status_id) => patchTask(id, { status_id })} />}
+      {view === 'timeline' && <Timeline tasks={flat} groups={d.groups} statuses={d.statuses} selected={openTask}
+        onOpen={setOpenTask} onDates={(id, start_date, due_date) => patchTask(id, { start_date, due_date })} />}
+
+      {view === 'table' && d.groups.map((g) => {
         const rows = visible.get(g.id) ?? [];
         const all = d.tasks.filter((t) => t.group_id === g.id);
         const isCollapsed = collapsed.has(g.id);
@@ -201,7 +219,7 @@ export default function BoardView({ boardId, me, users, onError, onBoardChanged,
           </section>
         );
       })}
-      {filtering && ![...visible.values()].some((r) => r.length) && <div className="empty">No tasks match.</div>}
+      {view === 'table' && filtering && !flat.length && <div className="empty">No tasks match.</div>}
 
       {openT && <TaskPanel task={openT} statuses={d.statuses} users={users} onError={onError}
         onPatch={(c) => patchTask(openT.id, c)} onClose={() => setOpenTask(null)} />}

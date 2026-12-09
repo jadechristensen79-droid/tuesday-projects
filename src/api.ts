@@ -1,4 +1,4 @@
-import type { Board, BoardDetail, Group, Task, Update, User } from '../shared/types';
+import type { Board, BoardDetail, Group, MyWork, Task, Update, User } from '../shared/types';
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
@@ -14,6 +14,10 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 export const api = {
   me: () => req<User>('GET', '/api/me'),
   users: () => req<User[]>('GET', '/api/users'),
+  addUser: (u: User) => req<User>('POST', '/api/users', u),
+  updateUser: (u: Partial<User> & { email: string }) => req<User>('PATCH', '/api/users', u),
+  removeUser: (email: string) => req('DELETE', '/api/users', { email }),
+  myWork: () => req<MyWork>('GET', '/api/my-work'),
   boards: () => req<Board[]>('GET', '/api/boards'),
   createBoard: (name: string) => req<Board>('POST', '/api/boards', { name }),
   board: (id: number) => req<BoardDetail>('GET', `/api/boards/${id}`),

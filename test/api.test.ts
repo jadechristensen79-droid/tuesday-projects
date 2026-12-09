@@ -102,3 +102,37 @@ describe('groups and updates', () => {
     expect(row.actor_email).toBe(ADMIN); expect(row.action).toBe('update');
   });
 });
+
+describe('admin users', () => {
+  it('only admins manage users', async () => {
+    expect((await call('POST', '/api/users', { email: 'new@example.com', name: 'New' }, MEMBER)).status).toBe(403);
+  });
+  it('adds, renames, promotes and removes a user', async () => {
+    const a = await call('POST', '/api/users', { email: 'New.Person@Example.com', name: 'New Person' });
+    expect(a.status).toBe(201); expect(a.data.email).toBe('new.person@example.com'); expect(a.data.role).toBe('member');
+    expect((await call('POST', '/api/users', { email: 'new.person@example.com', name: 'Dup' })).status).toBe(409);
+    expect((await call('POST', '/api/users', { email: 'bad', name: 'X' })).status).toBe(400);
+    expect((await call('PATCH', '/api/users', { email: 'new.person@example.com', name: 'Renamed', role: 'admin' })).data.role).toBe('admin');
+    expect((await call('DELETE', '/api/users', { email: 'new.person@example.com' })).status).toBe(200);
+    expect((await call('GET', '/api/me', undefined, 'new.person@example.com')).status).toBe(403);
+  });
+  it('prevents self-removal and self-demotion', async () => {
+    expect((await call('DELETE', '/api/users', { email: ADMIN })).status).toBe(400);
+    expect((await call('PATCH', '/api/users', { email: ADMIN, role: 'member' })).status).toBe(400);
+  });
+  it('unassigns tasks of a removed user', async () => {
+    await call('DELETE', '/api/users', { email: MEMBER });
+    const t = (await call('GET', '/api/boards/1')).data.tasks.find((x: any) => x.id === 1);
+    expect(t.owner_email).toBeNull();
+  });
+});
+
+describe('my work', () => {
+  it('returns only my tasks across boards, with their statuses', async () => {
+    const r = (await call('GET', '/api/my-work', undefined, MEMBER)).data;
+    expect(r.tasks.length).toBeGreaterThan(0);
+    expect(r.tasks.every((t: any) => t.owner_email === MEMBER)).toBe(true);
+    expect(r.statuses.every((s: any) => s.board_id === 1)).toBe(true);
+    expect(r.boards[0].name).toBe('Demo Program Board');
+  });
+});

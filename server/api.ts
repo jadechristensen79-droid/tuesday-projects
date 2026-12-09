@@ -62,6 +62,78 @@ route('GET', '/api/me', async ({ user }) => json(user));
 route('GET', '/api/users', async ({ env }) =>
   json((await env.DB.prepare('SELECT email, name, role FROM users ORDER BY name').all<User>()).results));
 
+// ---- admin: user list ----
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function requireAdmin(user: User) { if (user.role !== 'admin') throw new HttpError(403, 'Admins only'); }
+function role(v: unknown): 'admin' | 'member' {
+  if (v !== 'admin' && v !== 'member') throw new HttpError(400, 'Role must be admin or member');
+  return v;
+}
+async function adminCount(env: Env) {
+  return (await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first<{ n: number }>())!.n;
+}
+
+route('POST', '/api/users', async ({ req, env, user }) => {
+  requireAdmin(user); const b = await body(req);
+  const email = str(b.email, 'Email', 254).toLowerCase();
+  if (!EMAIL_RE.test(email)) throw new HttpError(400, 'Email is not valid');
+  const name = str(b.name, 'Name', 100);
+  const r = b.role === undefined ? 'member' : role(b.role);
+  if (await env.DB.prepare('SELECT 1 FROM users WHERE email = ?').bind(email).first()) throw new HttpError(409, 'That email is already listed');
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO users (email, name, role) VALUES (?,?,?)').bind(email, name, r),
+    audit(env, user.email, 'create', 'user', null, { email, name, role: r }),
+  ]);
+  return json(await env.DB.prepare('SELECT email, name, role FROM users WHERE email = ?').bind(email).first<User>(), 201);
+});
+
+route('PATCH', '/api/users', async ({ req, env, user }) => {
+  requireAdmin(user); const b = await body(req);
+  const email = str(b.email, 'Email', 254);
+  const target = await must(env.DB.prepare('SELECT email, name, role FROM users WHERE email = ?').bind(email).first<User>(), 'User');
+  const sets: string[] = []; const vals: unknown[] = [];
+  if (b.name !== undefined) { sets.push('name = ?'); vals.push(str(b.name, 'Name', 100)); }
+  if (b.role !== undefined) {
+    const r = role(b.role);
+    if (r === 'member' && target.role === 'admin') {
+      if (target.email.toLowerCase() === user.email.toLowerCase()) throw new HttpError(400, 'You cannot remove your own admin role');
+      if ((await adminCount(env)) <= 1) throw new HttpError(400, 'There must be at least one admin');
+    }
+    sets.push('role = ?'); vals.push(r);
+  }
+  if (!sets.length) throw new HttpError(400, 'Nothing to update');
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE users SET ${sets.join(', ')} WHERE email = ?`).bind(...vals, target.email),
+    audit(env, user.email, 'update', 'user', null, b),
+  ]);
+  return json(await env.DB.prepare('SELECT email, name, role FROM users WHERE email = ?').bind(target.email).first<User>());
+});
+
+route('DELETE', '/api/users', async ({ req, env, user }) => {
+  requireAdmin(user);
+  const email = str((await body(req)).email, 'Email', 254);
+  const target = await must(env.DB.prepare('SELECT email, role FROM users WHERE email = ?').bind(email).first<User>(), 'User');
+  if (target.email.toLowerCase() === user.email.toLowerCase()) throw new HttpError(400, 'You cannot remove yourself');
+  // Their tasks become unassigned; their comments and audit history stay.
+  await env.DB.batch([
+    env.DB.prepare('UPDATE tasks SET owner_email = NULL WHERE owner_email = ?').bind(target.email),
+    env.DB.prepare('UPDATE boards SET owner_email = ? WHERE owner_email = ?').bind(user.email, target.email),
+    env.DB.prepare('DELETE FROM users WHERE email = ?').bind(target.email),
+    audit(env, user.email, 'delete', 'user', null, { email: target.email }),
+  ]);
+  return json({ ok: true });
+});
+
+// All tasks owned by the signed-in user, across boards.
+route('GET', '/api/my-work', async ({ env, user }) => {
+  const [tasks, statuses, boards] = await env.DB.batch([
+    env.DB.prepare('SELECT * FROM tasks WHERE lower(owner_email) = lower(?) ORDER BY due_date IS NULL, due_date, id').bind(user.email),
+    env.DB.prepare('SELECT * FROM statuses WHERE board_id IN (SELECT board_id FROM tasks WHERE lower(owner_email) = lower(?)) ORDER BY board_id, sort_order').bind(user.email),
+    env.DB.prepare('SELECT id, name FROM boards ORDER BY name'),
+  ]);
+  return json({ tasks: tasks.results, statuses: statuses.results, boards: boards.results });
+});
+
 route('GET', '/api/boards', async ({ env }) =>
   json((await env.DB.prepare('SELECT * FROM boards ORDER BY name').all<Board>()).results));
 

@@ -2,7 +2,7 @@
 
 Lightweight task boards for a team of five. Cloudflare Pages + Pages Functions + D1.
 
-**Status:** Phase 1 (boards) complete. Not deployed.
+**Status:** Phase 1 (boards), Phase 2 (Kanban, Timeline, My Work) and the user admin page are complete. Not deployed.
 
 ## Run locally
 ```bash
@@ -28,6 +28,7 @@ For UI hot reload run `npx wrangler pages dev dist --port 8788` in one terminal 
 ## Access control
 - Cloudflare Access (email one-time PIN) must protect the whole app, including the `*.pages.dev` hostname and preview deployments.
 - The API reads the `Cf-Access-Authenticated-User-Email` header and rejects any email not in the `users` table (403).
+- Admins manage the user list in Admin settings. Removing a user unassigns their tasks; their comments and audit history stay.
 - Only admins can delete boards. All changes are written to `audit_log`.
 - `DEV_USER_EMAIL` is for local development only. It must never be set in production.
 - Recommended before go-live: also verify the Access JWT (`Cf-Access-Jwt-Assertion`) server-side.
