@@ -8,3 +8,13 @@ database_name = "tuesday-projects"
 # Placeholder for local dev. Replace with the real id from `wrangler d1 create` (location hint: oc) at deploy time.
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
+
+[vars]
+EMAIL_MODE = "stub"   # set to "live" only after Jade approves
+EMAIL_FROM = ""
+APP_URL = ""
+
+# Email is sent by the scheduler Worker (workers/scheduler), reached through this binding.
+[[services]]
+binding = "EMAILER"
+service = "tuesday-projects-scheduler"

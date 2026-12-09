@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "isolatedModules": true
   },
-  "include": ["functions", "server", "shared", "test"]
+  "include": ["functions", "server", "shared", "test", "workers"]
 }

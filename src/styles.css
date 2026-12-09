@@ -205,3 +205,32 @@ nav { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
 .data-table table { border-collapse: collapse; margin-top: 6px; }
 .data-table th, .data-table td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; }
 .data-table td:not(:first-child) { text-align: right; }
+
+/* automations */
+.rule-builder { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.rule-builder select, .rule-builder input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.rule-builder input[type=number] { width: 70px; }
+.rb-word { font-weight: 600; }
+.rules { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 8px; }
+.rules li { display: flex; align-items: center; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.rules li.off .rule-text { color: var(--muted); text-decoration: line-through; }
+.rule-text { flex: 1; }
+.switch { font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+/* admin email */
+.email-admin { margin-top: 28px; }
+.email-admin h3 { font-size: 13px; margin: 18px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.mode { padding: 8px 12px; border-radius: 6px; }
+.mode.stub { background: #fff6e5; border: 1px solid #fdab3d; }
+.mode.live { background: #e6f9ef; border: 1px solid #00c875; }
+.row-start { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.btn.secondary { background: var(--surface); color: var(--accent); border: 1px solid var(--accent); }
+.log { width: 100%; border-collapse: collapse; background: var(--surface); font-size: 13px; }
+.log th, .log td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; }
+.log-row { cursor: pointer; }
+.log-row:hover td { background: #f5f6fa; }
+.res { padding: 1px 8px; border-radius: 8px; font-size: 12px; }
+.res.stubbed { background: #fff6e5; } .res.sent { background: #e6f9ef; } .res.failed { background: #fde8eb; color: var(--danger); }
+.preview { width: 100%; height: 320px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.grid.users th.c-rem { width: 110px; }
+.side-pref { display: block; font-size: 12px; margin-top: 6px; color: #8b8fa8; cursor: pointer; }

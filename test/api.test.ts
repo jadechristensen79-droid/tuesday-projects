@@ -175,3 +175,97 @@ describe('completed_at and dashboard', () => {
     expect((await call('GET', '/api/dashboard?owner=-')).data.totals.total).toBe(1);
   });
 });
+
+// ---- Phase 4 ----
+import { runDaily, buildMime, nextWorkingDay } from '../server/notify';
+const logRows = () => env.DB.prepare('SELECT * FROM notification_log ORDER BY id').all<any>().then((r) => r.results);
+const at = (iso: string) => new Date(iso + 'T00:00:00+10:00'); // midnight Brisbane
+
+describe('automations', () => {
+  it('validates rules', async () => {
+    expect((await call('POST', '/api/boards/1/automations', { trigger_type: 'status_changed', trigger_value: 999, action_type: 'email_owner' })).status).toBe(400);
+    expect((await call('POST', '/api/boards/1/automations', { trigger_type: 'task_assigned', action_type: 'set_date', action_field: 'x', action_value: 1 })).status).toBe(400);
+    expect((await call('POST', '/api/boards/1/automations', { trigger_type: 'status_changed', trigger_value: 3, action_type: 'set_status', action_value: 3 })).status).toBe(400);
+    expect((await call('POST', '/api/boards/1/automations', { trigger_type: 'task_assigned', action_type: 'email_owner' })).status).toBe(201);
+  });
+  it('emails the new owner on assignment, but not when you assign yourself', async () => {
+    await call('POST', '/api/boards/1/automations', { trigger_type: 'task_assigned', action_type: 'email_owner' });
+    await call('PATCH', '/api/tasks/6', { owner_email: MEMBER });
+    await call('PATCH', '/api/tasks/2', { owner_email: ADMIN });
+    const rows = await logRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ kind: 'automation', to_email: MEMBER, status: 'stubbed' });
+    expect(rows[0].body_html).toContain('#board/1/task/6');
+  });
+  it('status change can set another status and a date, without chaining', async () => {
+    await call('POST', '/api/boards/1/automations', { trigger_type: 'status_changed', trigger_value: 3, action_type: 'set_date', action_field: 'due_date', action_value: 2 });
+    await call('POST', '/api/boards/1/automations', { trigger_type: 'status_changed', trigger_value: 2, action_type: 'set_status', action_value: 3 });
+    // stuck -> rule 1 sets due date; set_status rule is for status 2 only
+    await call('PATCH', '/api/tasks/1', { status_id: 1 });
+    const t = (await call('PATCH', '/api/tasks/1', { status_id: 2 })).data;
+    expect(t.status_id).toBe(3);           // rule 2 fired
+    expect(t.updated_by).toBe('automation');
+    expect(t.due_date).toBe('2026-12-10'); // rule 1 did NOT chain off the automation's change
+  });
+  it('disabled rules do not fire; delete works', async () => {
+    const r = (await call('POST', '/api/boards/1/automations', { trigger_type: 'task_assigned', action_type: 'email_owner', enabled: false })).data;
+    await call('PATCH', '/api/tasks/6', { owner_email: MEMBER });
+    expect(await logRows()).toHaveLength(0);
+    expect((await call('PATCH', `/api/automations/${r.id}`, { enabled: true })).data.enabled).toBe(1);
+    expect((await call('DELETE', `/api/automations/${r.id}`)).status).toBe(200);
+    expect((await call('GET', '/api/boards/1/automations')).data).toEqual([]);
+  });
+});
+
+describe('scheduled emails', () => {
+  it('next working day skips the weekend', () => {
+    expect(nextWorkingDay('2026-12-11')).toBe('2026-12-14'); // Fri -> Mon
+    expect(nextWorkingDay('2026-12-09')).toBe('2026-12-10');
+  });
+  it('daily reminders: only users with overdue/due-soon tasks, respecting opt-out', async () => {
+    // Wed 9 Dec 2026. Seed due dates: t1 10/12 (alex), t2 11/12 (sam), t3 05/12 overdue (kim), t4 18/12 (lee), t5 19/12 (admin)
+    await call('PATCH', '/api/me', { reminders_enabled: false }, 'sam.manager@example.com');
+    const r = await runDaily(env, at('2026-12-09'));
+    expect(r).toMatchObject({ today: '2026-12-09', daily: 2, weekly: 0 });
+    const rows = await logRows();
+    expect(rows.map((x: any) => x.to_email).sort()).toEqual(['alex.manager@example.com', 'kim.manager@example.com']);
+    expect(rows.find((x: any) => x.to_email.startsWith('kim')).subject).toContain('1 overdue');
+  });
+  it('Monday also sends the weekly summary to everyone opted in', async () => {
+    const r = await runDaily(env, at('2026-12-14'));
+    expect(r.weekly).toBe(5);
+    const weekly = (await logRows()).filter((x: any) => x.kind === 'weekly');
+    expect(weekly[0].body_html).toContain('Kim Manager');
+  });
+  it('weekends send nothing', async () => {
+    expect(await runDaily(env, at('2026-12-12'))).toMatchObject({ daily: 0, weekly: 0 });
+    expect(await logRows()).toHaveLength(0);
+  });
+  it('due_approaching fires once per task and due date', async () => {
+    await call('POST', '/api/boards/1/automations', { trigger_type: 'due_approaching', trigger_value: 2, action_type: 'email_owner' });
+    const a = await runDaily(env, at('2026-12-09'));
+    expect(a.automations).toBe(2); // t1 (10/12) and t2 (11/12); t3 overdue is excluded
+    const b = await runDaily(env, at('2026-12-10'));
+    expect(b.automations).toBe(0);
+  });
+  it('live mode uses the mailer and records failures', async () => {
+    const sent: any[] = [];
+    env = { ...env, EMAIL_MODE: 'live', EMAIL_FROM: 'tasks@example.com', mailer: async (m) => { sent.push(m); } };
+    expect((await call('POST', '/api/admin/test-email')).data.status).toBe('sent');
+    expect(sent[0].raw).toContain('Subject: Tuesday Projects: test email');
+    env = { ...env, mailer: async () => { throw new Error('boom'); } };
+    expect((await call('POST', '/api/admin/test-email')).data.status).toBe('failed');
+    const log = (await call('GET', '/api/admin/email')).data;
+    expect(log.mode).toBe('live'); expect(log.log[0].error).toBe('boom');
+  });
+  it('admin email endpoints are admin only', async () => {
+    expect((await call('POST', '/api/admin/test-email', undefined, MEMBER)).status).toBe(403);
+    expect((await call('POST', '/api/admin/run-daily', undefined, MEMBER)).status).toBe(403);
+  });
+  it('builds valid MIME with encoded non-ASCII subject', () => {
+    const m = buildMime('a@x.com', 'Tuesday Projects', 'b@y.com', 'Due – soon', '<p>hi</p>');
+    expect(m).toMatch(/^From: Tuesday Projects <a@x\.com>\r\n/);
+    expect(m).toContain('Subject: =?UTF-8?B?');
+    expect(m).toContain('Content-Transfer-Encoding: base64');
+  });
+});

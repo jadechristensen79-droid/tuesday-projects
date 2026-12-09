@@ -1,6 +1,16 @@
-import { LIMITS, type Dashboard, type Board, type Group, type Status, type Task, type Update, type User } from '../shared/types';
+import { LIMITS, type Automation, type NotificationLog, type Dashboard, type Board, type Group, type Status, type Task, type Update, type User } from '../shared/types';
 
-export interface Env { DB: D1Database; DEV_USER_EMAIL?: string }
+import { addDays, brisbaneToday, deliver, layout, runDaily, APP_NAME, type Mailer } from './notify';
+import { parseRule, runEventAutomations } from './automations';
+
+export interface Env {
+  DB: D1Database;
+  DEV_USER_EMAIL?: string;
+  EMAIL_MODE?: string;   // 'live' sends; anything else (default) only logs ("stubbed")
+  EMAIL_FROM?: string;   // e.g. tasks@your-domain
+  APP_URL?: string;      // used for links in emails
+  mailer?: Mailer;       // injected by the runtime entry point
+}
 
 class HttpError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
@@ -39,7 +49,7 @@ async function body(req: Request): Promise<Record<string, unknown>> {
 async function currentUser(req: Request, env: Env): Promise<User> {
   const email = req.headers.get('cf-access-authenticated-user-email') ?? env.DEV_USER_EMAIL;
   if (!email) throw new HttpError(401, 'Not signed in');
-  const user = await env.DB.prepare('SELECT email, name, role FROM users WHERE email = ?').bind(email).first<User>();
+  const user = await env.DB.prepare('SELECT email, name, role, reminders_enabled FROM users WHERE email = ?').bind(email).first<User>();
   if (!user) throw new HttpError(403, 'Your email is not on the user list');
   return user;
 }
@@ -60,7 +70,17 @@ const route = (method: string, path: string, h: Handler) =>
 
 route('GET', '/api/me', async ({ user }) => json(user));
 route('GET', '/api/users', async ({ env }) =>
-  json((await env.DB.prepare('SELECT email, name, role FROM users ORDER BY name').all<User>()).results));
+  json((await env.DB.prepare('SELECT email, name, role, reminders_enabled FROM users ORDER BY name').all<User>()).results));
+
+route('PATCH', '/api/me', async ({ req, env, user }) => {
+  const b = await body(req);
+  if (typeof b.reminders_enabled !== 'boolean') throw new HttpError(400, 'reminders_enabled must be true or false');
+  await env.DB.batch([
+    env.DB.prepare('UPDATE users SET reminders_enabled = ? WHERE email = ?').bind(b.reminders_enabled ? 1 : 0, user.email),
+    audit(env, user.email, 'update', 'preferences', null, b),
+  ]);
+  return json(await env.DB.prepare('SELECT email, name, role, reminders_enabled FROM users WHERE email = ?').bind(user.email).first<User>());
+});
 
 // ---- admin: user list ----
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -84,7 +104,7 @@ route('POST', '/api/users', async ({ req, env, user }) => {
     env.DB.prepare('INSERT INTO users (email, name, role) VALUES (?,?,?)').bind(email, name, r),
     audit(env, user.email, 'create', 'user', null, { email, name, role: r }),
   ]);
-  return json(await env.DB.prepare('SELECT email, name, role FROM users WHERE email = ?').bind(email).first<User>(), 201);
+  return json(await env.DB.prepare('SELECT email, name, role, reminders_enabled FROM users WHERE email = ?').bind(email).first<User>(), 201);
 });
 
 route('PATCH', '/api/users', async ({ req, env, user }) => {
@@ -101,12 +121,16 @@ route('PATCH', '/api/users', async ({ req, env, user }) => {
     }
     sets.push('role = ?'); vals.push(r);
   }
+  if (b.reminders_enabled !== undefined) {
+    if (typeof b.reminders_enabled !== 'boolean') throw new HttpError(400, 'reminders_enabled must be true or false');
+    sets.push('reminders_enabled = ?'); vals.push(b.reminders_enabled ? 1 : 0);
+  }
   if (!sets.length) throw new HttpError(400, 'Nothing to update');
   await env.DB.batch([
     env.DB.prepare(`UPDATE users SET ${sets.join(', ')} WHERE email = ?`).bind(...vals, target.email),
     audit(env, user.email, 'update', 'user', null, b),
   ]);
-  return json(await env.DB.prepare('SELECT email, name, role FROM users WHERE email = ?').bind(target.email).first<User>());
+  return json(await env.DB.prepare('SELECT email, name, role, reminders_enabled FROM users WHERE email = ?').bind(target.email).first<User>());
 });
 
 route('DELETE', '/api/users', async ({ req, env, user }) => {
@@ -135,9 +159,6 @@ route('GET', '/api/my-work', async ({ env, user }) => {
 });
 
 // ---- dashboards ----
-const DAY_MS = 86_400_000;
-export const brisbaneToday = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Brisbane' }).format(now);
-const addDays = (iso: string, n: number) => new Date(Date.parse(iso + 'T00:00:00Z') + n * DAY_MS).toISOString().slice(0, 10);
 const mondayOf = (iso: string) => addDays(iso, -((new Date(iso + 'T00:00:00Z').getUTCDay() + 6) % 7));
 // SQLite UTC datetime -> Brisbane calendar date (UTC+10, no daylight saving).
 const brisbaneDate = (utc: string) => new Date(Date.parse(utc.replace(' ', 'T') + 'Z') + 10 * 3600_000).toISOString().slice(0, 10);
@@ -198,6 +219,66 @@ route('GET', '/api/dashboard', async ({ req, env }) => {
   return json(data);
 });
 
+// ---- automations ----
+route('GET', '/api/boards/:id/automations', async ({ env, p }) =>
+  json((await env.DB.prepare('SELECT * FROM automations WHERE board_id = ? ORDER BY id').bind(Number(p[0])).all<Automation>()).results));
+
+route('POST', '/api/boards/:id/automations', async ({ req, env, user, p }) => {
+  const boardId = Number(p[0]);
+  await must(env.DB.prepare('SELECT id FROM boards WHERE id = ?').bind(boardId).first(), 'Board');
+  const r = await parseRule(env, boardId, await body(req));
+  if ('error' in r) throw new HttpError(400, r.error);
+  const res = await env.DB.prepare(
+    'INSERT INTO automations (board_id, trigger_type, trigger_value, action_type, action_field, action_value, enabled, created_by) VALUES (?,?,?,?,?,?,?,?)',
+  ).bind(boardId, r.trigger_type, r.trigger_value, r.action_type, r.action_field, r.action_value, r.enabled, user.email).run();
+  const id = Number(res.meta.last_row_id);
+  await audit(env, user.email, 'create', 'automation', id, r).run();
+  return json(await env.DB.prepare('SELECT * FROM automations WHERE id = ?').bind(id).first<Automation>(), 201);
+});
+
+route('PATCH', '/api/automations/:id', async ({ req, env, user, p }) => {
+  const id = Number(p[0]); const b = await body(req);
+  await must(env.DB.prepare('SELECT id FROM automations WHERE id = ?').bind(id).first(), 'Automation');
+  if (typeof b.enabled !== 'boolean') throw new HttpError(400, 'enabled must be true or false');
+  await env.DB.batch([
+    env.DB.prepare('UPDATE automations SET enabled = ? WHERE id = ?').bind(b.enabled ? 1 : 0, id),
+    audit(env, user.email, 'update', 'automation', id, b),
+  ]);
+  return json(await env.DB.prepare('SELECT * FROM automations WHERE id = ?').bind(id).first<Automation>());
+});
+
+route('DELETE', '/api/automations/:id', async ({ env, user, p }) => {
+  const id = Number(p[0]);
+  await must(env.DB.prepare('SELECT id FROM automations WHERE id = ?').bind(id).first(), 'Automation');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM automation_runs WHERE automation_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM automations WHERE id = ?').bind(id),
+    audit(env, user.email, 'delete', 'automation', id),
+  ]);
+  return json({ ok: true });
+});
+
+// ---- admin: email ----
+route('GET', '/api/admin/email', async ({ env, user }) => {
+  requireAdmin(user);
+  const log = (await env.DB.prepare('SELECT * FROM notification_log ORDER BY id DESC LIMIT 100').all<NotificationLog>()).results;
+  return json({ mode: env.EMAIL_MODE === 'live' ? 'live' : 'stub', from: env.EMAIL_FROM ?? null, appUrl: env.APP_URL ?? null, log });
+});
+
+route('POST', '/api/admin/test-email', async ({ env, user }) => {
+  requireAdmin(user);
+  const status = await deliver(env, { kind: 'test', to: user.email, subject: `${APP_NAME}: test email`,
+    html: layout('Test email', '<p>If you can read this, email reminders are working.</p>') });
+  return json({ status });
+});
+
+route('POST', '/api/admin/run-daily', async ({ env, user }) => {
+  requireAdmin(user);
+  const r = await runDaily(env);
+  await audit(env, user.email, 'run', 'daily-job', null, r).run();
+  return json(r);
+});
+
 route('GET', '/api/boards', async ({ env }) =>
   json((await env.DB.prepare('SELECT * FROM boards ORDER BY name').all<Board>()).results));
 
@@ -248,6 +329,8 @@ route('DELETE', '/api/boards/:id', async ({ env, user, p }) => {
   // Explicit child deletes so we don't depend on PRAGMA foreign_keys.
   await env.DB.batch([
     env.DB.prepare('DELETE FROM updates WHERE task_id IN (SELECT id FROM tasks WHERE board_id = ?)').bind(id),
+    env.DB.prepare('DELETE FROM automation_runs WHERE automation_id IN (SELECT id FROM automations WHERE board_id = ?)').bind(id),
+    env.DB.prepare('DELETE FROM automations WHERE board_id = ?').bind(id),
     env.DB.prepare('DELETE FROM tasks WHERE board_id = ?').bind(id),
     env.DB.prepare('DELETE FROM groups WHERE board_id = ?').bind(id),
     env.DB.prepare('DELETE FROM statuses WHERE board_id = ?').bind(id),
@@ -302,6 +385,7 @@ route('DELETE', '/api/groups/:id', async ({ env, user, p }) => {
   await must(env.DB.prepare('SELECT id FROM groups WHERE id = ?').bind(id).first(), 'Group');
   await env.DB.batch([
     env.DB.prepare('DELETE FROM updates WHERE task_id IN (SELECT id FROM tasks WHERE group_id = ?)').bind(id),
+    env.DB.prepare('DELETE FROM automation_runs WHERE task_id IN (SELECT id FROM tasks WHERE group_id = ?)').bind(id),
     env.DB.prepare('DELETE FROM tasks WHERE group_id = ?').bind(id),
     env.DB.prepare('DELETE FROM groups WHERE id = ?').bind(id),
     audit(env, user.email, 'delete', 'group', id),
@@ -362,7 +446,9 @@ route('PATCH', '/api/tasks/:id', async ({ req, env, user, p }) => {
     env.DB.prepare(`UPDATE tasks SET ${sets.join(', ')}, updated_by = ?, updated_at = datetime('now') WHERE id = ?`).bind(...vals, user.email, id),
     audit(env, user.email, 'update', 'task', id, b),
   ]);
-  return json(await env.DB.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first<Task>());
+  const after = (await env.DB.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first<Task>())!;
+  const fired = await runEventAutomations(env, user.email, task, after, brisbaneToday());
+  return json(fired ? await env.DB.prepare('SELECT * FROM tasks WHERE id = ?').bind(id).first<Task>() : after);
 });
 
 route('DELETE', '/api/tasks/:id', async ({ env, user, p }) => {
@@ -370,6 +456,7 @@ route('DELETE', '/api/tasks/:id', async ({ env, user, p }) => {
   const task = await must(env.DB.prepare('SELECT name FROM tasks WHERE id = ?').bind(id).first<{ name: string }>(), 'Task');
   await env.DB.batch([
     env.DB.prepare('DELETE FROM updates WHERE task_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM automation_runs WHERE task_id = ?').bind(id),
     env.DB.prepare('DELETE FROM tasks WHERE id = ?').bind(id),
     audit(env, user.email, 'delete', 'task', id, { name: task.name }),
   ]);

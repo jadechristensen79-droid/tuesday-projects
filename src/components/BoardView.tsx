@@ -7,6 +7,7 @@ import TaskPanel from './TaskPanel';
 import Kanban from './Kanban';
 import Timeline from './Timeline';
 import Dashboard from './Dashboard';
+import Automations from './Automations';
 
 interface Props {
   boardId: number; me: User; users: User[]; initialTask?: number | null;
@@ -15,7 +16,7 @@ interface Props {
 
 type SortKey = '' | 'name' | 'owner' | 'status' | 'priority' | 'start_date' | 'due_date';
 const PRIORITY_RANK: Record<Priority, number> = { High: 0, Medium: 1, Low: 2 };
-type View = 'table' | 'kanban' | 'timeline' | 'dashboard';
+type View = 'table' | 'kanban' | 'timeline' | 'dashboard' | 'automations';
 type Drag = { kind: 'task'; id: number } | { kind: 'group'; id: number } | null;
 
 export default function BoardView({ boardId, me, users, initialTask = null, onError, onBoardChanged, onBoardDeleted }: Props) {
@@ -124,15 +125,16 @@ export default function BoardView({ boardId, me, users, initialTask = null, onEr
         {me.role === 'admin' && <button className="link danger" onClick={() => confirm(`Delete board "${board.name}" and all its tasks?`) && act(async () => { await api.deleteBoard(boardId); onBoardDeleted(boardId); })}>Delete board</button>}
       </header>
       <div className="tabs" role="tablist">
-        {(['table', 'kanban', 'timeline', 'dashboard'] as View[]).map((v) => (
+        {(['table', 'kanban', 'timeline', 'dashboard', 'automations'] as View[]).map((v) => (
           <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>
-            {{ table: 'Table', kanban: 'Kanban', timeline: 'Timeline', dashboard: 'Dashboard' }[v]}
+            {{ table: 'Table', kanban: 'Kanban', timeline: 'Timeline', dashboard: 'Dashboard', automations: 'Automations' }[v]}
           </button>
         ))}
       </div>
 
       {view === 'dashboard' && <Dashboard key={d.tasks.length + ':' + d.board.updated_at} boards={[board]} users={users} boardId={boardId} onError={onError} />}
-      {view !== 'dashboard' && <div className="toolbar">
+      {view === 'automations' && <Automations boardId={boardId} statuses={d.statuses} onError={onError} />}
+      {view !== 'dashboard' && view !== 'automations' && <div className="toolbar">
         {view === 'table' && <button className="btn" onClick={() => act(async () => { const g = await api.createGroup(boardId, 'New group'); setGroups((gs) => [g, ...gs.map((x) => ({ ...x, sort_order: x.sort_order + 1 }))]); })}>+ New group</button>}
         <input className="search" type="search" placeholder="Search tasks" value={search} onChange={(e) => setSearch(e.target.value)} />
         <select value={owner} onChange={(e) => setOwner(e.target.value)} aria-label="Filter by owner">

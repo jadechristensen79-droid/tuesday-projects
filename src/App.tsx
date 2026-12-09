@@ -68,7 +68,10 @@ export default function App() {
               onKeyDown={(e) => { if (e.key === 'Enter') createBoard(); if (e.key === 'Escape') setNewName(null); }} />}
         <div className="side-foot">
           {me.role === 'admin' && <button className={active(route.kind === 'admin' ? 'y' : '')} onClick={() => go('admin')}>Admin settings</button>}
-          <div className="side-user" title={me.email}>{me.name}{me.role === 'admin' && <span className="badge">admin</span>}</div>
+          <div className="side-user" title={me.email}>{me.name}{me.role === 'admin' && <span className="badge">admin</span>}
+            <label className="side-pref"><input type="checkbox" checked={me.reminders_enabled !== 0}
+              onChange={(e) => api.updateMe({ reminders_enabled: e.target.checked }).then((u) => { setMe(u); setUsers((us) => us.map((x) => (x.email === u.email ? u : x))); }).catch((err) => setError(err.message))} /> Email reminders</label>
+          </div>
         </div>
       </aside>
       <main className="main">

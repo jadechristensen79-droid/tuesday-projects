@@ -24,7 +24,7 @@ users, boards, groups, tasks, statuses (default Not started / Working on it / St
 1. Boards: boards and groups; table with inline editing; status pills; drag to reorder; filter, sort, search; task side panel with notes and updates. **(done)**
 2. Views: Kanban by status; My Work across boards; Timeline/Gantt with drag to change dates. **(done; custom timeline, no frappe-gantt)**
 3. Dashboards: per-board and all-boards: by status, by owner, overdue, due this week, completed per week; filter by owner and board. **(done)**
-4. Automations and email reminders: rule builder; daily 7:30am weekday email per user (skip if empty); Monday summary; Cloudflare Email Workers send_email; per-user opt-out; notification log; test email button. Teams: documented option only.
+4. Automations and email reminders: rule builder; daily 7:30am weekday email per user (skip if empty); Monday summary; Cloudflare Email Workers send_email; per-user opt-out; notification log; test email button. Teams: documented option only. **(done, stub mode; live sending awaits Jade's approval and a dedicated sending domain)**
 
 Also done: admin settings page for users (add, rename, change role, remove; cannot remove or demote yourself).
 
