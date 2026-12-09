@@ -136,3 +136,42 @@ describe('my work', () => {
     expect(r.boards[0].name).toBe('Demo Program Board');
   });
 });
+
+describe('completed_at and dashboard', () => {
+  it('stamps completed_at on done and clears it on reopen', async () => {
+    let t = (await call('PATCH', '/api/tasks/1', { status_id: 4 })).data;
+    expect(t.completed_at).toBeTruthy();
+    t = (await call('PATCH', '/api/tasks/1', { status_id: 2 })).data;
+    expect(t.completed_at).toBeNull();
+  });
+  it('seeded done task has a completion date', async () => {
+    const t = (await call('GET', '/api/boards/1')).data.tasks.find((x: any) => x.id === 6);
+    expect(t.completed_at).toBeTruthy();
+  });
+  it('summarises the board', async () => {
+    const d = (await call('GET', '/api/dashboard?board=1')).data;
+    expect(d.totals.total).toBe(6);
+    expect(d.totals.open).toBe(5);
+    expect(d.byStatus.map((s: any) => s.label)).toEqual(['Not started', 'Working on it', 'Stuck', 'Done']);
+    expect(d.byStatus.reduce((n: number, s: any) => n + s.count, 0)).toBe(6);
+    expect(d.completedPerWeek).toHaveLength(8);
+    expect(d.completedPerWeek[7].weekStart).toBe(d.weekStart);
+    expect(d.completedPerWeek.reduce((n: number, w: any) => n + w.count, 0)).toBe(1);
+    const open = d.byOwner.reduce((n: number, o: any) => n + o.open, 0);
+    expect(open).toBe(5);
+  });
+  it('counts overdue against Brisbane today', async () => {
+    await call('PATCH', '/api/tasks/2', { start_date: '2000-01-01', due_date: '2000-01-02' });
+    const d = (await call('GET', '/api/dashboard')).data;
+    const expected = (await call('GET', '/api/boards/1')).data.tasks
+      .filter((t: any) => t.status_id !== 4 && t.due_date && t.due_date < d.today).length;
+    expect(d.totals.overdue).toBe(expected);
+    expect(d.totals.overdue).toBeGreaterThanOrEqual(1);
+  });
+  it('filters by owner', async () => {
+    const d = (await call('GET', `/api/dashboard?owner=${encodeURIComponent(MEMBER)}`)).data;
+    expect(d.totals.total).toBe(1);
+    expect(d.byOwner).toHaveLength(1);
+    expect((await call('GET', '/api/dashboard?owner=-')).data.totals.total).toBe(1);
+  });
+});

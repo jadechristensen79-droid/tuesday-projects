@@ -1,4 +1,4 @@
-import { LIMITS, type Board, type Group, type Status, type Task, type Update, type User } from '../shared/types';
+import { LIMITS, type Dashboard, type Board, type Group, type Status, type Task, type Update, type User } from '../shared/types';
 
 export interface Env { DB: D1Database; DEV_USER_EMAIL?: string }
 
@@ -132,6 +132,70 @@ route('GET', '/api/my-work', async ({ env, user }) => {
     env.DB.prepare('SELECT id, name FROM boards ORDER BY name'),
   ]);
   return json({ tasks: tasks.results, statuses: statuses.results, boards: boards.results });
+});
+
+// ---- dashboards ----
+const DAY_MS = 86_400_000;
+export const brisbaneToday = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Brisbane' }).format(now);
+const addDays = (iso: string, n: number) => new Date(Date.parse(iso + 'T00:00:00Z') + n * DAY_MS).toISOString().slice(0, 10);
+const mondayOf = (iso: string) => addDays(iso, -((new Date(iso + 'T00:00:00Z').getUTCDay() + 6) % 7));
+// SQLite UTC datetime -> Brisbane calendar date (UTC+10, no daylight saving).
+const brisbaneDate = (utc: string) => new Date(Date.parse(utc.replace(' ', 'T') + 'Z') + 10 * 3600_000).toISOString().slice(0, 10);
+
+route('GET', '/api/dashboard', async ({ req, env }) => {
+  const q = new URL(req.url).searchParams;
+  const boardId = q.get('board') ? Number(q.get('board')) : null;
+  const owner = q.get('owner') ?? '';
+  const where: string[] = []; const args: unknown[] = [];
+  if (boardId) { where.push('board_id = ?'); args.push(boardId); }
+  if (owner === '-') where.push('owner_email IS NULL');
+  else if (owner) { where.push('lower(owner_email) = lower(?)'); args.push(owner); }
+  const sqlWhere = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  const [tr, sr, ur] = await env.DB.batch([
+    env.DB.prepare(`SELECT * FROM tasks ${sqlWhere}`).bind(...args),
+    env.DB.prepare(`SELECT * FROM statuses ${boardId ? 'WHERE board_id = ?' : ''} ORDER BY sort_order, id`).bind(...(boardId ? [boardId] : [])),
+    env.DB.prepare('SELECT email, name, role FROM users ORDER BY name'),
+  ]);
+  const tasks = tr.results as unknown as Task[]; const statuses = sr.results as unknown as Status[]; const users = ur.results as unknown as User[];
+
+  const today = brisbaneToday(); const weekStart = mondayOf(today); const weekEnd = addDays(weekStart, 6);
+  const status = new Map(statuses.map((s) => [s.id, s]));
+  const fallback = new Map<number, Status>(); // tasks with no status count as their board's first status
+  for (const s of statuses) if (!fallback.has(s.board_id)) fallback.set(s.board_id, s);
+  const st = (t: Task) => (t.status_id !== null && status.get(t.status_id)) || fallback.get(t.board_id)!;
+  const isDone = (t: Task) => !!st(t)?.is_done;
+  const isOverdue = (t: Task) => !isDone(t) && !!t.due_date && t.due_date < today;
+
+  // Statuses merge across boards by label, in board order.
+  const labels: { label: string; colour: string; done: boolean }[] = [];
+  for (const s of statuses) if (!labels.some((l) => l.label === s.label)) labels.push({ label: s.label, colour: s.colour, done: !!s.is_done });
+  const byStatus = labels.map((l) => ({ ...l, count: tasks.filter((t) => st(t)?.label === l.label).length }));
+
+  const owners: { email: string | null; name: string }[] = [...users.map((u) => ({ email: u.email, name: u.name })), { email: null, name: 'Unassigned' }];
+  const byOwner = owners.map((o) => {
+    const mine = tasks.filter((t) => (o.email ? t.owner_email?.toLowerCase() === o.email.toLowerCase() : !t.owner_email) && !isDone(t));
+    const counts: Record<string, number> = {};
+    for (const t of mine) counts[st(t).label] = (counts[st(t).label] ?? 0) + 1;
+    return { ...o, open: mine.length, overdue: mine.filter(isOverdue).length, byStatus: counts };
+  }).filter((o) => o.open > 0 || (o.email !== null && !owner));
+
+  const completed = tasks.filter((t) => isDone(t) && t.completed_at).map((t) => brisbaneDate(t.completed_at!));
+  const completedPerWeek = Array.from({ length: 8 }, (_, i) => {
+    const ws = addDays(weekStart, (i - 7) * 7); const we = addDays(ws, 6);
+    return { weekStart: ws, count: completed.filter((d) => d >= ws && d <= we).length };
+  });
+
+  const open = tasks.filter((t) => !isDone(t));
+  const data: Dashboard = {
+    today, weekStart, weekEnd,
+    totals: {
+      total: tasks.length, open: open.length, overdue: open.filter(isOverdue).length,
+      dueThisWeek: open.filter((t) => !!t.due_date && t.due_date >= today && t.due_date <= weekEnd).length,
+      completedThisWeek: completedPerWeek[7].count,
+    },
+    byStatus, byOwner, completedPerWeek,
+  };
+  return json(data);
 });
 
 route('GET', '/api/boards', async ({ env }) =>
@@ -281,6 +345,9 @@ route('PATCH', '/api/tasks/:id', async ({ req, env, user, p }) => {
     if (b.status_id !== null && !(await env.DB.prepare('SELECT 1 FROM statuses WHERE id = ? AND board_id = ?').bind(b.status_id, task.board_id).first()))
       throw new HttpError(400, 'Invalid status');
     set('status_id', b.status_id);
+    const done = b.status_id !== null && !!(await env.DB.prepare('SELECT is_done FROM statuses WHERE id = ?').bind(b.status_id).first<{ is_done: number }>())?.is_done;
+    if (!done) set('completed_at', null);
+    else if (!task.completed_at) { sets.push("completed_at = datetime('now')"); }
   }
   if (b.group_id !== undefined) {
     if (!(await env.DB.prepare('SELECT 1 FROM groups WHERE id = ? AND board_id = ?').bind(b.group_id, task.board_id).first()))

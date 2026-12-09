@@ -27,3 +27,6 @@ INSERT INTO tasks (board_id, group_id, name, owner_email, status_id, priority, s
   (1, 2, 'Update risk register', 'lee.manager@example.com', 1, 'Low', '2026-12-14', '2026-12-18', '', 0, 'demo.admin@example.com', 'demo.admin@example.com'),
   (1, 2, 'Prepare monthly report', 'demo.admin@example.com', 1, 'Medium', '2026-12-15', '2026-12-19', '', 1, 'demo.admin@example.com', 'demo.admin@example.com'),
   (1, 3, 'Template for weekly summary', NULL, 4, NULL, NULL, NULL, '', 0, 'demo.admin@example.com', 'demo.admin@example.com');
+
+-- Demo completion history (completed_at is maintained by the app; seeded here for the dashboard).
+UPDATE tasks SET completed_at = datetime('now', '-3 days') WHERE id = 6;

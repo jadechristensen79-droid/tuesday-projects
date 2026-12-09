@@ -186,3 +186,22 @@ nav { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
 .grid th.c-board { width: 200px; }
 .mywork .grid th:nth-child(3) { width: 130px; } .mywork .grid th:nth-child(4) { width: 110px; }
 .mywork .grid td.c-name { padding-left: 10px; }
+
+/* dashboards */
+.dashboard .toolbar { margin-bottom: 14px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.tile { background: var(--surface); border-radius: 8px; padding: 14px 16px; border: 1px solid var(--line); }
+.tile-label { color: var(--muted); font-size: 13px; }
+.tile-value { font-size: 32px; font-weight: 700; line-height: 1.2; margin: 4px 0; }
+.tile-sub { color: var(--muted); font-size: 12px; }
+.tile.critical { border-color: var(--danger); }
+.tile.critical .tile-label { color: var(--danger); font-weight: 600; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; }
+.card { background: var(--surface); border-radius: 8px; padding: 14px 16px; border: 1px solid var(--line); min-width: 0; }
+.card.wide { grid-column: 1 / -1; }
+.card h3 { margin: 0 0 10px; font-size: 14px; }
+.data-table { margin-top: 8px; font-size: 12px; }
+.data-table summary { cursor: pointer; color: var(--accent); }
+.data-table table { border-collapse: collapse; margin-top: 6px; }
+.data-table th, .data-table td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; }
+.data-table td:not(:first-child) { text-align: right; }

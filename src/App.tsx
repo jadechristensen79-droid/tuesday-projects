@@ -4,14 +4,16 @@ import { api } from './api';
 import AdminSettings from './components/AdminSettings';
 import BoardView from './components/BoardView';
 import MyWork from './components/MyWork';
+import Dashboard from './components/Dashboard';
 
-/** Routes live in the URL hash: #my-work, #admin, #board/3, #board/3/task/12 */
-type Route = { kind: 'board'; id: number; task: number | null } | { kind: 'my-work' } | { kind: 'admin' } | { kind: 'none' };
+/** Routes live in the URL hash: #my-work, #dashboard, #admin, #board/3, #board/3/task/12 */
+type Route = { kind: 'board'; id: number; task: number | null } | { kind: 'my-work' } | { kind: 'dashboard' } | { kind: 'admin' } | { kind: 'none' };
 
 function parse(hash: string): Route {
   const h = hash.replace(/^#\/?/, '');
   if (h === 'my-work') return { kind: 'my-work' };
   if (h === 'admin') return { kind: 'admin' };
+  if (h === 'dashboard') return { kind: 'dashboard' };
   const m = h.match(/^board\/(\d+)(?:\/task\/(\d+))?$/);
   return m ? { kind: 'board', id: Number(m[1]), task: m[2] ? Number(m[2]) : null } : { kind: 'none' };
 }
@@ -51,6 +53,7 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand">Tuesday Projects</div>
         <button className={active(route.kind === 'my-work' ? 'y' : '')} onClick={() => go('my-work')}>My Work</button>
+        <button className={active(route.kind === 'dashboard' ? 'y' : '')} onClick={() => go('dashboard')}>Dashboard</button>
         <div className="side-sep" />
         <div className="side-label">Boards</div>
         <nav>
@@ -75,6 +78,10 @@ export default function App() {
             onBoardDeleted={(id) => { const rest = boards.filter((x) => x.id !== id); setBoards(rest); go(rest[0] ? `board/${rest[0].id}` : 'my-work'); }} />
         )}
         {route.kind === 'my-work' && <MyWork me={me} onError={setError} onOpenTask={(b, t) => go(`board/${b}/task/${t}`)} />}
+        {route.kind === 'dashboard' && (
+          <div className="board"><header className="board-head"><span className="board-title">Dashboard</span><span className="board-desc">All boards</span></header>
+            <Dashboard boards={boards} users={users} onError={setError} /></div>
+        )}
         {route.kind === 'admin' && (me.role === 'admin'
           ? <AdminSettings me={me} users={users} setUsers={setUsers} onError={setError} />
           : <div className="empty">Admins only.</div>)}
