@@ -25,7 +25,7 @@ For UI hot reload run `npx wrangler pages dev dist --port 8788` in one terminal 
 ## Data stored and where
 - Users (name, email, role), boards, groups, statuses, tasks (name, owner, status, priority, start and due dates, notes), task updates (comments), task completion dates (for completed-per-week reporting), board automation rules, each user's reminder on/off setting, a notification log (recipient, subject, email body, result) of every email sent or stubbed, and an audit log of every change (who, what, when).
 - No files, attachments or blobs. Text limits: names 200, notes and updates 1,000 characters.
-- Cloudflare D1 database created with location hint `oc` (Oceania). **Actual location to be confirmed and recorded here at deploy time.**
+- Cloudflare D1 database created 09/12/2026 with location hint `oc` (Oceania), id `afe9da44-ed6e-4a45-8d47-39cb2c31c48e`. Hosted on tuesday-projects.pages.dev.
 
 ## Access control
 - Cloudflare Access (email one-time PIN) protects the whole app, including `*.pages.dev` preview hostnames.

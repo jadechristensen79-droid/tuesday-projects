@@ -5,17 +5,18 @@ pages_build_output_dir = "dist"
 [[d1_databases]]
 binding = "DB"
 database_name = "tuesday-projects"
-# Placeholder for local dev. Replace with the real id from `wrangler d1 create` (location hint: oc) at deploy time.
-database_id = "00000000-0000-0000-0000-000000000000"
+# Production D1 (Oceania location hint), created 09/12/2026.
+database_id = "afe9da44-ed6e-4a45-8d47-39cb2c31c48e"
 migrations_dir = "migrations"
 
 [vars]
 EMAIL_MODE = "stub"   # set to "live" only after Jade approves
 EMAIL_FROM = ""
-APP_URL = ""
-ACCESS_TEAM_DOMAIN = ""   # e.g. <team>.cloudflareaccess.com
-ACCESS_AUD = ""           # Access application AUD tag
-BOOTSTRAP_ADMIN_EMAIL = ""
+APP_URL = "https://tuesday-projects.pages.dev"
+# Cloudflare Access (verified from the live login redirect, 09/12/2026). Not secrets.
+ACCESS_TEAM_DOMAIN = "tuesday-projects-pages.cloudflareaccess.com"
+ACCESS_AUD = "d637a595789f594bd9300e9d6a76ee6c942bd6b9ae5449b0850457728bc3ec8d"
+BOOTSTRAP_ADMIN_EMAIL = ""   # only needed if the production user list is empty
 
 # Email is sent by the scheduler Worker (workers/scheduler), reached through this binding.
 [[services]]

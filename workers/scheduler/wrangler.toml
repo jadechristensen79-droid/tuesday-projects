@@ -10,12 +10,12 @@ crons = ["30 21 * * SUN-THU"]
 [vars]
 EMAIL_MODE = "stub"        # set to "live" only after Jade approves
 EMAIL_FROM = ""            # e.g. tasks@<sending domain>; must be on the zone with Email Routing
-APP_URL = ""               # e.g. https://tasks.<domain>
+APP_URL = "https://tuesday-projects.pages.dev"  # e.g. https://tasks.<domain>
 
 [[d1_databases]]
 binding = "DB"
 database_name = "tuesday-projects"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "afe9da44-ed6e-4a45-8d47-39cb2c31c48e"
 
 # Sends only to verified Email Routing destination addresses (the team's 5 addresses).
 [[send_email]]
