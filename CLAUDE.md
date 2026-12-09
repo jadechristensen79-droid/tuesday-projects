@@ -8,7 +8,7 @@ Lightweight web-hosted task coordination tool for a team of 5 (Jade plus 4 manag
 ## Hard constraints
 - Tasking only. No file uploads or document storage anywhere in the app. Text limits: task name 200 chars, notes 1,000 chars.
 - Users: 5 named email addresses, managed in a single admin settings page. No public sign-up.
-- Auth: Cloudflare Access (email one-time PIN) in front of the whole app; the app reads the verified email from the Access header.
+- Auth: Cloudflare Access (email one-time PIN) in front of the whole app; the app verifies the Access JWT (never a bare email header) and fails closed if Access isn't configured.
 - Hosting: Cloudflare Pages + Pages Functions + D1. D1 location hint Oceania; record actual data location in README for ICT review.
 - Permissive-licence libraries only (MIT, Apache 2.0, BSD).
 - Australian English; dates DD/MM/YYYY; timezone Australia/Brisbane.

@@ -13,17 +13,17 @@ async function call(method: string, path: string, body?: unknown, email: string 
   return { status: res.status, data: await res.json() as any };
 }
 
-beforeEach(() => { env = { DB: makeDb() }; });
+beforeEach(() => { env = { DB: makeDb(), DEV_USER_EMAIL: ADMIN }; });
 
 describe('auth', () => {
-  it('rejects missing identity', async () => expect((await call('GET', '/api/me', undefined, null)).status).toBe(401));
+  it('fails closed when sign-in is not configured', async () => { env = { DB: env.DB }; expect((await call('GET', '/api/me')).status).toBe(503); });
   it('rejects unlisted email', async () => expect((await call('GET', '/api/me', undefined, 'x@evil.com')).status).toBe(403));
   it('accepts a listed user (case-insensitive)', async () => {
     const r = await call('GET', '/api/me', undefined, 'Demo.Admin@Example.com');
     expect(r.status).toBe(200); expect(r.data.role).toBe('admin');
   });
   it('uses DEV_USER_EMAIL when no header', async () => {
-    env.DEV_USER_EMAIL = MEMBER;
+    env = { ...env, DEV_USER_EMAIL: MEMBER };
     expect((await call('GET', '/api/me', undefined, null)).data.email).toBe(MEMBER);
   });
 });

@@ -13,6 +13,9 @@ migrations_dir = "migrations"
 EMAIL_MODE = "stub"   # set to "live" only after Jade approves
 EMAIL_FROM = ""
 APP_URL = ""
+ACCESS_TEAM_DOMAIN = ""   # e.g. <team>.cloudflareaccess.com
+ACCESS_AUD = ""           # Access application AUD tag
+BOOTSTRAP_ADMIN_EMAIL = ""
 
 # Email is sent by the scheduler Worker (workers/scheduler), reached through this binding.
 [[services]]

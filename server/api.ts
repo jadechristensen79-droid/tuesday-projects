@@ -2,6 +2,7 @@ import { LIMITS, type Automation, type NotificationLog, type Dashboard, type Boa
 
 import { addDays, brisbaneToday, deliver, layout, runDaily, APP_NAME, type Mailer } from './notify';
 import { parseRule, runEventAutomations } from './automations';
+import { verifyAccessJwt, type KeySource } from './auth';
 
 export interface Env {
   DB: D1Database;
@@ -10,6 +11,10 @@ export interface Env {
   EMAIL_FROM?: string;   // e.g. tasks@your-domain
   APP_URL?: string;      // used for links in emails
   mailer?: Mailer;       // injected by the runtime entry point
+  ACCESS_TEAM_DOMAIN?: string;    // e.g. yourteam.cloudflareaccess.com
+  ACCESS_AUD?: string;            // the Access application's Audience (AUD) tag
+  BOOTSTRAP_ADMIN_EMAIL?: string; // first admin, created on first sign-in while the user list is empty
+  accessKeys?: KeySource;         // tests only
 }
 
 class HttpError extends Error { constructor(public status: number, msg: string) { super(msg); } }
@@ -46,10 +51,28 @@ async function body(req: Request): Promise<Record<string, unknown>> {
 }
 
 // ---- auth: Cloudflare Access verified email, or DEV_USER_EMAIL in local dev ----
+// Production: verify the Access JWT (fail closed if Access isn't configured). Local dev: DEV_USER_EMAIL.
 async function currentUser(req: Request, env: Env): Promise<User> {
-  const email = req.headers.get('cf-access-authenticated-user-email') ?? env.DEV_USER_EMAIL;
+  let email: string | null;
+  if (env.ACCESS_TEAM_DOMAIN && env.ACCESS_AUD) {
+    const cookie = req.headers.get('cookie')?.match(/(?:^|;\s*)CF_Authorization=([^;]+)/)?.[1] ?? null;
+    email = await verifyAccessJwt(req.headers.get('cf-access-jwt-assertion') ?? cookie, env.ACCESS_TEAM_DOMAIN, env.ACCESS_AUD, env.accessKeys);
+  } else if (env.DEV_USER_EMAIL) {
+    email = req.headers.get('cf-access-authenticated-user-email') ?? env.DEV_USER_EMAIL;
+  } else {
+    throw new HttpError(503, 'Sign-in is not configured: set ACCESS_TEAM_DOMAIN and ACCESS_AUD');
+  }
   if (!email) throw new HttpError(401, 'Not signed in');
-  const user = await env.DB.prepare('SELECT email, name, role, reminders_enabled FROM users WHERE email = ?').bind(email).first<User>();
+  const find = () => env.DB.prepare('SELECT email, name, role, reminders_enabled FROM users WHERE email = ?').bind(email).first<User>();
+  let user = await find();
+  if (!user && env.BOOTSTRAP_ADMIN_EMAIL && email.toLowerCase() === env.BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
+      && !(await env.DB.prepare('SELECT 1 FROM users LIMIT 1').first())) {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO users (email, name, role) VALUES (?, ?, 'admin')").bind(email.toLowerCase(), email.split('@')[0]),
+      audit(env, email, 'bootstrap', 'user', null, { email }),
+    ]);
+    user = await find();
+  }
   if (!user) throw new HttpError(403, 'Your email is not on the user list');
   return user;
 }

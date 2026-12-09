@@ -28,12 +28,17 @@ For UI hot reload run `npx wrangler pages dev dist --port 8788` in one terminal 
 - Cloudflare D1 database created with location hint `oc` (Oceania). **Actual location to be confirmed and recorded here at deploy time.**
 
 ## Access control
-- Cloudflare Access (email one-time PIN) must protect the whole app, including the `*.pages.dev` hostname and preview deployments.
-- The API reads the `Cf-Access-Authenticated-User-Email` header and rejects any email not in the `users` table (403).
+- Cloudflare Access (email one-time PIN) protects the whole app, including `*.pages.dev` preview hostnames.
+- The API **verifies the Access JWT** (`Cf-Access-Jwt-Assertion` header or `CF_Authorization` cookie). It checks the signature against the team's public keys, plus audience (`ACCESS_AUD`), issuer (`ACCESS_TEAM_DOMAIN`) and expiry. A bare email header is never trusted.
+- **Fails closed:** if `ACCESS_TEAM_DOMAIN`/`ACCESS_AUD` are not set (and `DEV_USER_EMAIL` isn't either), every API call returns 503.
+- Verified emails must also be in the `users` table (otherwise 403). `BOOTSTRAP_ADMIN_EMAIL` creates the first admin, and only while the user list is empty.
 - Admins manage the user list in Admin settings. Removing a user unassigns their tasks; their comments and audit history stay.
 - Only admins can delete boards. All changes are written to `audit_log`.
 - `DEV_USER_EMAIL` is for local development only. It must never be set in production.
-- Recommended before go-live: also verify the Access JWT (`Cf-Access-Jwt-Assertion`) server-side.
+
+## Deploying
+- **Dashboard (no CLI):** run `npm run package`, then follow `DEPLOY.md` inside `release/tuesday-projects-deploy.zip` (source: `deploy/DEPLOY.md`). The Pages upload uses `deploy/pages-worker.ts` bundled as `_worker.js`.
+- **CLI:** `wrangler pages deploy dist` (uses `functions/`) and `wrangler deploy --config workers/scheduler/wrangler.toml`.
 
 ## Email reminders and automations
 - **Stub mode is the default** (`EMAIL_MODE = "stub"`): nothing is sent; every email is written to the notification log, viewable with a preview in Admin settings. Switch to `"live"` only after approval.

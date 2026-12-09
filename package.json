@@ -10,7 +10,8 @@
     "db:seed": "wrangler d1 execute tuesday-projects --local --file=seed/seed.sql",
     "preview": "npm run build && wrangler pages dev dist",
     "test": "vitest run",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "package": "bash scripts/package.sh"
   },
   "dependencies": {
     "chart.js": "^4.6.3",
