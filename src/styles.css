@@ -142,6 +142,7 @@ nav { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
 .khead { color: #fff; font-weight: 600; padding: 8px 12px; border-radius: 8px 8px 0 0; display: flex; justify-content: space-between; }
 .kcards { padding: 8px; display: grid; gap: 8px; }
 .kcard { background: var(--surface); border-radius: 6px; padding: 10px; border-left: 4px solid #ccc; box-shadow: 0 1px 2px rgba(0,0,0,.08); cursor: grab; display: grid; gap: 6px; }
+.knotes { font-size: 12px; line-height: 1.4; color: var(--muted, #676879); white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .kcard.selected { outline: 2px solid var(--accent); }
 .kcard.dragging { opacity: .4; }
 .kname { font-weight: 500; }
