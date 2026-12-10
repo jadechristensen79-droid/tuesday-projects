@@ -90,6 +90,19 @@ The app is now running. Email stays in stub mode: messages are logged in Admin s
    - Send a test email again. It should show as "sent" and arrive.
    - If the recipients are QRA addresses, ask ICT to allow-list the domain if it lands in quarantine.
 
+## 8. Connect Claude (optional)
+The app has a Claude connector endpoint at `/mcp`. It uses the same sign-in and user list as the app, so Claude can only do what you can do.
+
+1. **Turn on Managed OAuth** (Beta) in Zero Trust > Access controls > Applications > the Tuesday Projects app > Edit > **Advanced settings**:
+   - Managed OAuth: **On**. Dynamic client registration: **On**.
+   - Allowed redirect URIs: `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`.
+   - Leave localhost/loopback clients off. Save.
+2. In Claude: Settings > Connectors > **Add custom connector**. Name: `Tuesday Projects`. URL: `https://tuesday-projects.pages.dev/mcp`. Leave the OAuth client ID/secret blank.
+3. Select **Connect**, sign in with your listed email and the one-time PIN.
+4. Check it works: ask Claude "list my Tuesday boards".
+
+To disconnect: remove the connector in Claude, and/or turn Managed OAuth off (existing tokens stop working once they expire; shorten the access token lifetime in the same screen if needed).
+
 ## Updating later
 Run `npm run package` in the repo and upload the new `tuesday-projects-pages.zip` as a new deployment. If the release notes mention a new `migrations/*.sql` file, run just that file in the D1 console first.
 
