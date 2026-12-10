@@ -2,7 +2,7 @@
   "name": "Tuesday Projects",
   "short_name": "Tuesday",
   "description": "Task coordination for Jade and the managers.",
-  "start_url": "/#my-work",
+  "start_url": "/#dashboard",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",

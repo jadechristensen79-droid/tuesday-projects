@@ -18,8 +18,6 @@ function parse(hash: string): Route {
   return m ? { kind: 'board', id: Number(m[1]), task: m[2] ? Number(m[2]) : null } : { kind: 'none' };
 }
 const go = (h: string) => { location.hash = h; };
-/** Phone-width screens open on My Work and use a drawer menu. Matches the 700px breakpoint in styles.css. */
-const isPhone = () => window.matchMedia('(max-width: 700px)').matches;
 
 export default function App() {
   const [me, setMe] = useState<User | null>(null);
@@ -36,7 +34,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     Promise.all([api.me(), api.users(), api.boards()])
-      .then(([m, u, b]) => { setMe(m); setUsers(u); setBoards(b); if (parse(location.hash).kind === 'none') go(b[0] && !isPhone() ? `board/${b[0].id}` : 'my-work'); })
+      .then(([m, u, b]) => { setMe(m); setUsers(u); setBoards(b); if (parse(location.hash).kind === 'none') go('dashboard'); })
       .catch((e) => setError(e.message));
   }, []);
   useEffect(() => { if (!error) return; const t = setTimeout(() => setError(null), 5000); return () => clearTimeout(t); }, [error]);
