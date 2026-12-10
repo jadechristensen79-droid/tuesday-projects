@@ -18,6 +18,8 @@ function parse(hash: string): Route {
   return m ? { kind: 'board', id: Number(m[1]), task: m[2] ? Number(m[2]) : null } : { kind: 'none' };
 }
 const go = (h: string) => { location.hash = h; };
+/** Phone-width screens open on My Work and use a drawer menu. Matches the 700px breakpoint in styles.css. */
+const isPhone = () => window.matchMedia('(max-width: 700px)').matches;
 
 export default function App() {
   const [me, setMe] = useState<User | null>(null);
@@ -26,14 +28,15 @@ export default function App() {
   const [route, setRoute] = useState<Route>(() => parse(location.hash));
   const [newName, setNewName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
-    const on = () => setRoute(parse(location.hash));
+    const on = () => { setRoute(parse(location.hash)); setMenuOpen(false); };
     window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on);
   }, []);
   useEffect(() => {
     Promise.all([api.me(), api.users(), api.boards()])
-      .then(([m, u, b]) => { setMe(m); setUsers(u); setBoards(b); if (parse(location.hash).kind === 'none') go(b[0] ? `board/${b[0].id}` : 'my-work'); })
+      .then(([m, u, b]) => { setMe(m); setUsers(u); setBoards(b); if (parse(location.hash).kind === 'none') go(b[0] && !isPhone() ? `board/${b[0].id}` : 'my-work'); })
       .catch((e) => setError(e.message));
   }, []);
   useEffect(() => { if (!error) return; const t = setTimeout(() => setError(null), 5000); return () => clearTimeout(t); }, [error]);
@@ -47,10 +50,18 @@ export default function App() {
 
   if (!me) return <div className="splash">{error ?? 'Loading…'}</div>;
   const active = (k: string) => 'side-item' + (k ? ' active' : '');
+  const title = route.kind === 'board' ? boards.find((b) => b.id === route.id)?.name ?? ''
+    : { 'my-work': 'My Work', dashboard: 'Dashboard', admin: 'Admin settings', none: '' }[route.kind];
 
   return (
-    <div className="app">
-      <aside className="sidebar">
+    <div className={'app' + (menuOpen ? ' menu-open' : '')}>
+      <header className="topbar">
+        <button className="menu-btn" aria-label="Open menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>☰</button>
+        <span className="topbar-title">{title}</span>
+        {route.kind !== 'my-work' && <button className="topbar-link" onClick={() => go('my-work')}>My Work</button>}
+      </header>
+      <div className="scrim" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+      <aside className="sidebar" aria-label="Menu" onClick={(e) => { if ((e.target as HTMLElement).closest('.side-item')) setMenuOpen(false); }}>
         <div className="brand">Tuesday Projects</div>
         <button className={active(route.kind === 'my-work' ? 'y' : '')} onClick={() => go('my-work')}>My Work</button>
         <button className={active(route.kind === 'dashboard' ? 'y' : '')} onClick={() => go('dashboard')}>Dashboard</button>

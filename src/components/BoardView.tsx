@@ -179,7 +179,7 @@ export default function BoardView({ boardId, me, users, initialTask = null, onEr
               <button className="link danger small" onClick={() => confirm(`Delete group "${g.name}" and its ${all.length} tasks?`) && act(async () => { await api.deleteGroup(g.id); setD((x) => x && ({ ...x, groups: x.groups.filter((y) => y.id !== g.id), tasks: x.tasks.filter((t) => t.group_id !== g.id) })); })}>Delete</button>
             </div>
             {!isCollapsed && (
-              <table className="grid">
+              <table className="grid tasks">
                 <thead><tr>
                   <th className="c-handle" /><th className="c-name">{sortHeader('name', 'Task')}</th><th>{sortHeader('owner', 'Owner')}</th>
                   <th>{sortHeader('status', 'Status')}</th><th>{sortHeader('priority', 'Priority')}</th>
@@ -198,11 +198,11 @@ export default function BoardView({ boardId, me, users, initialTask = null, onEr
                           <EditableText value={t.name} onSave={(name) => patchTask(t.id, { name })} />
                           <button className="open-btn" onClick={() => setOpenTask(t.id)} title="Open notes and updates">Open</button>
                         </td>
-                        <td><OwnerCell users={users} value={t.owner_email} onChange={(owner_email) => patchTask(t.id, { owner_email })} /></td>
-                        <td className="c-pill"><StatusCell statuses={d.statuses} value={t.status_id} onChange={(status_id) => patchTask(t.id, { status_id })} /></td>
-                        <td className="c-pill"><PriorityCell value={t.priority} onChange={(p) => patchTask(t.id, { priority: p })} /></td>
-                        <td><DateCell value={t.start_date} max={t.due_date} onChange={(start_date) => patchTask(t.id, { start_date })} /></td>
-                        <td><DateCell value={t.due_date} min={t.start_date} overdue={!done && !!t.due_date && t.due_date < today} onChange={(due_date) => patchTask(t.id, { due_date })} /></td>
+                        <td className="c-owner"><OwnerCell users={users} value={t.owner_email} onChange={(owner_email) => patchTask(t.id, { owner_email })} /></td>
+                        <td className="c-pill c-status"><StatusCell statuses={d.statuses} value={t.status_id} onChange={(status_id) => patchTask(t.id, { status_id })} /></td>
+                        <td className="c-pill c-prio"><PriorityCell value={t.priority} onChange={(p) => patchTask(t.id, { priority: p })} /></td>
+                        <td className="c-start" data-label="Start"><DateCell value={t.start_date} max={t.due_date} onChange={(start_date) => patchTask(t.id, { start_date })} /></td>
+                        <td className="c-due" data-label="Due"><DateCell value={t.due_date} min={t.start_date} overdue={!done && !!t.due_date && t.due_date < today} onChange={(due_date) => patchTask(t.id, { due_date })} /></td>
                         <td className="c-act"><button className="icon-btn" aria-label="Delete task" title="Delete task"
                           onClick={() => confirm(`Delete "${t.name}"?`) && (setTasks((ts) => ts.filter((x) => x.id !== t.id)), openTask === t.id && setOpenTask(null), act(() => api.deleteTask(t.id)))}>🗑</button></td>
                       </tr>

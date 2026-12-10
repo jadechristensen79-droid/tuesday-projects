@@ -59,15 +59,15 @@ export default function MyWork({ me, onError, onOpenTask }: Props) {
         return (
           <section key={label} className="group" style={{ ['--gc' as string]: label === 'Overdue' ? '#d83a52' : label === 'Done' ? '#00c875' : '#3d5afe' }}>
             <div className="group-head"><span className="group-name">{label}</span><span className="muted small">{rows.length}</span></div>
-            <table className="grid">
+            <table className="grid tasks mw">
               <thead><tr><th className="c-name">Task</th><th className="c-board">Board</th><th>Status</th><th>Due</th></tr></thead>
               <tbody>
                 {rows.map((t) => (
                   <tr key={t.id}>
                     <td className="c-name"><button className="task-link" onClick={() => onOpenTask(t.board_id, t.id)}>{t.name}</button></td>
                     <td className="c-board muted">{boardName.get(t.board_id)}</td>
-                    <td className="c-pill"><StatusCell statuses={data.statuses.filter((s) => s.board_id === t.board_id)} value={t.status_id} onChange={(status_id) => patch(t, { status_id })} /></td>
-                    <td><DateCell value={t.due_date} min={t.start_date} overdue={!isDone(t) && !!t.due_date && t.due_date < today} onChange={(due_date) => patch(t, { due_date })} /></td>
+                    <td className="c-pill c-status"><StatusCell statuses={data.statuses.filter((s) => s.board_id === t.board_id)} value={t.status_id} onChange={(status_id) => patch(t, { status_id })} /></td>
+                    <td className="c-due" data-label="Due"><DateCell value={t.due_date} min={t.start_date} overdue={!isDone(t) && !!t.due_date && t.due_date < today} onChange={(due_date) => patch(t, { due_date })} /></td>
                   </tr>
                 ))}
               </tbody>
