@@ -1,0 +1,2 @@
+# Local dev only: stands in for the Cloudflare Access verified email header.
+DEV_USER_EMAIL=demo.admin@example.com
