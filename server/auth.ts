@@ -23,7 +23,11 @@ export async function verifyAccessJwt(token: string | null, team: string, aud: s
   try {
     const header = b64urlJson(parts[0]); const payload = b64urlJson(parts[1]);
     if (header.alg !== 'RS256') return null;
-    const jwk = (await keys(team)).find((k) => k.kid === header.kid);
+    let jwk = (await keys(team)).find((k) => k.kid === header.kid);
+    if (!jwk && keys === fetchAccessKeys) {
+      cache = null;
+      jwk = (await keys(team)).find((k) => k.kid === header.kid);
+    }
     if (!jwk) return null;
     const key = await crypto.subtle.importKey('jwk', { kty: jwk.kty, n: jwk.n, e: jwk.e, alg: 'RS256', ext: true }, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
     const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlToBytes(parts[2]), new TextEncoder().encode(parts[0] + '.' + parts[1]));
