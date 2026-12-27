@@ -38,6 +38,7 @@ export default function Kanban({ tasks, groups, statuses, users, onMove, onOpen,
                     onClick={() => onOpen(t.id)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onOpen(t.id)}
                     style={{ borderLeftColor: g?.colour }}>
                     <div className="kname">{t.name}</div>
+                    {t.notes.trim() && <div className="knotes" title={t.notes}>{t.notes.trim()}</div>}
                     <div className="kmeta">
                       <span className="muted small">{g?.name}</span>
                       {t.priority && <span className={'kprio p-' + t.priority.toLowerCase()}>{t.priority}</span>}
